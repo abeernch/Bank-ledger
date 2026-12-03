@@ -11,6 +11,7 @@ import com.abeernch.ledger.logic.ReceiptInfo
 import com.abeernch.ledger.logic.ReceiptText
 import com.abeernch.ledger.widget.SpendWidget
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -56,7 +57,7 @@ object AddActions {
     suspend fun readReceipt(ctx: Context, uri: Uri): ReceiptInfo {
         val image = InputImage.fromFilePath(ctx, uri)
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        val text = suspendCancellableCoroutine { cont ->
+        val text: Text = suspendCancellableCoroutine<Text?> { cont ->
             recognizer.process(image)
                 .addOnSuccessListener { cont.resume(it) }
                 .addOnFailureListener { cont.resume(null) }
