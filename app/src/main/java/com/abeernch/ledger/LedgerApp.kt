@@ -7,6 +7,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.abeernch.ledger.alerts.Notifier
 import com.abeernch.ledger.alerts.DailyWorker
+import com.abeernch.ledger.alerts.EveningWorker
+import com.abeernch.ledger.alerts.RecurringRunner
 import com.abeernch.ledger.category.Categorizer
 import com.abeernch.ledger.data.AppDb
 import com.abeernch.ledger.data.Rule
@@ -24,9 +26,22 @@ class LedgerApp : Application() {
         Notifier.createChannels(this)
         CoroutineScope(Dispatchers.IO).launch { ensureSeeded(this@LedgerApp) }
 
-        // Once a day: bill reminders. KEEP means reinstalling does not reset the schedule.
-        val daily = PeriodicWorkRequestBuilder<DailyWorker>(1, TimeUnit.DAYS).build()
-        WorkManager.getInstance(this).enqueueUniquePeriodicWork("daily", ExistingPeriodicWorkPolicy.KEEP, daily)
+        // Every 6 hours: recurring items and bill reminders. KEEP means an update does not reset the schedule.
+        val wm = WorkManager.getInstance(this)
+        wm.cancelUniqueWork("daily")   // older versions ran once a day under this name
+        val recurring = PeriodicWorkRequestBuilder<DailyWorker>(6, TimeUnit.HOURS).build()
+        wm.enqueueUniquePeriodicWork("recurring", ExistingPeriodicWorkPolicy.KEEP, recurring)
+
+        // Each evening around 9 pm: the daily summary (if turned on in Settings).
+        val now = java.time.LocalDateTime.now()
+        var at = now.toLocalDate().atTime(21, 0)
+        if (!at.isAfter(now)) at = at.plusDays(1)
+        val delay = java.time.Duration.between(now, at).toMinutes()
+        val evening = PeriodicWorkRequestBuilder<EveningWorker>(1, TimeUnit.DAYS)
+            .setInitialDelay(delay, TimeUnit.MINUTES).build()
+        wm.enqueueUniquePeriodicWork("evening", ExistingPeriodicWorkPolicy.KEEP, evening)
+
+        CoroutineScope(Dispatchers.IO).launch { RecurringRunner.run(this@LedgerApp) }
     }
 
     companion object {

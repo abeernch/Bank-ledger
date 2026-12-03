@@ -46,11 +46,13 @@ import kotlinx.coroutines.launch
 import java.time.YearMonth
 
 @Composable
-fun BudgetsScreen(data: AppData, onGo: (Route) -> Unit, modifier: Modifier = Modifier) {
-    var section by rememberSaveable { mutableStateOf(0) }   // 0 monthly, 1 funds, 2 goals
+fun BudgetsScreen(data: AppData, onGo: (Route) -> Unit, section: Int, onSection: (Int) -> Unit, addBudget: Boolean = false, onAddBudgetShown: () -> Unit = {}, modifier: Modifier = Modifier) {
+    // section: 0 budgets, 1 bills, 2 funds, 3 goals (kept by MainActivity so Home can open Bills directly)
+    var newBill by remember { mutableStateOf(false) }
     var month by remember { mutableStateOf(YearMonth.now()) }
     var editBudget by remember { mutableStateOf<Budget?>(null) }
     var newBudget by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(addBudget) { if (addBudget) { newBudget = true; onAddBudgetShown() } }
     var editFund by remember { mutableStateOf<Fund?>(null) }
     var newFundKind by remember { mutableStateOf<String?>(null) }
 
@@ -65,44 +67,56 @@ fun BudgetsScreen(data: AppData, onGo: (Route) -> Unit, modifier: Modifier = Mod
 
     LazyColumn(modifier.fillMaxSize().padding(horizontal = Gutter)) {
         item {
-            TabTitle("Budgets") {
+            TabTitle("Plan") {
                 CircleIconButton(R.drawable.ic_add, "Add") {
                     when (section) {
                         0 -> newBudget = true
-                        1 -> newFundKind = "FUND"
+                        1 -> newBill = true
+                        2 -> newFundKind = "FUND"
                         else -> newFundKind = "GOAL"
                     }
                 }
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-                FilterChip(section == 0, { section = 0 }, { Text("Monthly") })
-                FilterChip(section == 1, { section = 1 }, { Text("Funds") })
-                FilterChip(section == 2, { section = 2 }, { Text("Goals") })
-            }
+            Segmented(listOf("Budgets", "Bills", "Funds", "Goals"), section, Modifier.fillMaxWidth().padding(bottom = 12.dp)) { onSection(it) }
         }
 
         when (section) {
             0 -> {
+                val shortTerm = BudgetMath.shortTerm(data.budgets, data.txns, java.time.LocalDate.now(), Format.zone)
+                val overall = data.budgets.firstOrNull { it.category == Budget.OVERALL && it.period == "MONTHLY" }
                 item { Row(Modifier.fillMaxWidth().padding(bottom = 12.dp)) { MonthSwitcher(month) { month = it } } }
-                if (data.budgets.isEmpty()) {
+                if (!summary.hasAny && shortTerm.isEmpty()) {
                     item {
                         LedgerCard {
-                            EmptyState("No budgets yet", "Tap + to set a monthly limit for a category, like Food or Fuel.")
+                            EmptyState("No budgets yet", "Set one limit for all spending, or limits per category: daily, weekly or monthly.")
+                            androidx.compose.material3.Button(onClick = { newBudget = true }, modifier = Modifier.fillMaxWidth()) { Text("Set a budget") }
                         }
                     }
                 } else {
-                    item { BudgetHero(summary) }
-                    item { SectionHeader("Categories") }
-                    item {
-                        LedgerCard(padding = 4.dp) {
-                            summary.lines.forEach { line ->
-                                BudgetRow(line) { editBudget = data.budgets.firstOrNull { it.category == line.category } }
+                    if (summary.hasAny) item { BudgetHero(summary) { overall?.let { editBudget = it } } }
+                    if (shortTerm.isNotEmpty()) {
+                        item { SectionHeader("Today and this week") }
+                        item {
+                            LedgerCard(padding = 4.dp) {
+                                shortTerm.forEach { line ->
+                                    BudgetRow(line) { editBudget = data.budgets.firstOrNull { it.category == line.category } }
+                                }
                             }
                         }
                     }
-                    if (summary.unbudgetedMinor > 0) {
+                    if (summary.lines.isNotEmpty()) {
+                        item { SectionHeader("Monthly by category") }
+                        item {
+                            LedgerCard(padding = 4.dp) {
+                                summary.lines.forEach { line ->
+                                    BudgetRow(line) { editBudget = data.budgets.firstOrNull { it.category == line.category } }
+                                }
+                            }
+                        }
+                    }
+                    if (summary.unbudgetedMinor > 0 && overall == null) {
                         item {
                             Text(
                                 "Spending in categories without a budget: ${Format.money(summary.unbudgetedMinor)}",
@@ -113,8 +127,9 @@ fun BudgetsScreen(data: AppData, onGo: (Route) -> Unit, modifier: Modifier = Mod
                     }
                 }
             }
-            1, 2 -> {
-                val kind = if (section == 1) "FUND" else "GOAL"
+            1 -> item { BillsSection(data) }
+            2, 3 -> {
+                val kind = if (section == 2) "FUND" else "GOAL"
                 val list = data.funds.filter { it.kind == kind }
                 item {
                     Text(
@@ -135,26 +150,30 @@ fun BudgetsScreen(data: AppData, onGo: (Route) -> Unit, modifier: Modifier = Mod
                 }
             }
         }
-        item { Spacer(Modifier.height(24.dp)) }
+        item { Spacer(Modifier.height(100.dp)) }
     }
 
     if (newBudget || editBudget != null) {
         BudgetDialog(
             existing = editBudget,
-            categories = data.categories.filter { c -> editBudget != null || data.budgets.none { it.category == c } },
+            categories = data.spendCategories.filter { c -> editBudget != null || data.budgets.none { it.category == c } },
             onDismiss = { newBudget = false; editBudget = null }
         )
     }
+    if (newBill) ScheduledSheet(data, null) { newBill = false }
     if (newFundKind != null || editFund != null) {
         FundDialog(existing = editFund, kind = editFund?.kind ?: newFundKind!!, onDismiss = { newFundKind = null; editFund = null })
     }
 }
 
 @Composable
-private fun BudgetHero(s: com.abeernch.ledger.logic.BudgetSummary) {
+private fun BudgetHero(s: com.abeernch.ledger.logic.BudgetSummary, onEditOverall: () -> Unit) {
     val over = s.leftMinor < 0
-    LedgerCard(padding = 20.dp) {
-        Text(if (over) "Over budget" else "Left to spend", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LedgerCard(padding = 20.dp, onClick = if (s.overallLimitMinor != null) onEditOverall else null) {
+        Text(
+            (if (over) "Over budget" else "Left to spend") + if (s.overallLimitMinor != null) " · overall budget" else "",
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Spacer(Modifier.height(6.dp))
         BigMoney(kotlin.math.abs(s.leftMinor), if (over) LedgerTheme.colors.warning else MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(12.dp))
@@ -175,7 +194,11 @@ private fun BudgetRow(line: BudgetLine, onClick: () -> Unit) {
                 CategoryIcon(line.category, 36.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(line.category, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    Text(
+                        (if (line.category == Budget.OVERALL) "All spending" else line.category) +
+                            when (line.period) { "DAILY" -> " · today"; "WEEKLY" -> " · this week"; else -> "" },
+                        style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium
+                    )
                     Text(
                         if (line.isOver) "${Format.number(-line.leftMinor)} over" else "${Format.number(line.leftMinor)} left" +
                             if (line.carryMinor > 0) " · ${Format.number(line.carryMinor)} carried over" else "",
@@ -187,7 +210,7 @@ private fun BudgetRow(line: BudgetLine, onClick: () -> Unit) {
                 Text(" / ${Format.number(line.availableMinor)}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.height(10.dp))
-            Bar(line.fraction, color = Palette.category(line.category).color)
+            Bar(line.fraction, color = if (line.category == Budget.OVERALL) MaterialTheme.colorScheme.primary else Palette.category(line.category).color)
         }
     }
 }
@@ -227,13 +250,15 @@ private fun percent(v: Long, of: Long): Int = if (of > 0) (v * 100 / of).toInt()
 @Composable
 private fun BudgetDialog(existing: Budget?, categories: List<String>, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var category by remember { mutableStateOf(existing?.category ?: categories.firstOrNull() ?: "") }
+    val scope = rememberAppScope()
+    var category by remember { mutableStateOf(existing?.category ?: Budget.OVERALL) }
     var amount by remember { mutableStateOf(existing?.let { Format.toInput(it.limitMinor) } ?: "") }
     var rollover by remember { mutableStateOf(existing?.rollover ?: false) }
+    var period by remember { mutableStateOf(existing?.period ?: "MONTHLY") }
     var picking by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val minor = Format.parseMinor(amount)
+    val label = if (category == Budget.OVERALL) "All spending" else category
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -241,22 +266,38 @@ private fun BudgetDialog(existing: Budget?, categories: List<String>, onDismiss:
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (existing == null) {
-                    androidx.compose.material3.OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(category.ifBlank { "Pick category" })
+                    Segmented(listOf("All spending", "One category"), if (category == Budget.OVERALL) 0 else 1) {
+                        if (it == 0) category = Budget.OVERALL else picking = true
+                    }
+                    if (category != Budget.OVERALL) {
+                        androidx.compose.material3.OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
+                            CategoryIcon(category, 24.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(category)
+                        }
                     }
                 } else {
-                    Text(category, style = MaterialTheme.typography.titleMedium)
+                    Text(label, style = MaterialTheme.typography.titleMedium)
+                }
+                Segmented(listOf("Day", "Week", "Month"), listOf("DAILY", "WEEKLY", "MONTHLY").indexOf(period)) {
+                    period = listOf("DAILY", "WEEKLY", "MONTHLY")[it]
                 }
                 OutlinedTextField(
-                    amount, { amount = it }, label = { Text("Monthly limit (PKR)") }, singleLine = true,
+                    amount, { amount = it }, singleLine = true,
+                    label = { Text(when (period) { "DAILY" -> "Daily limit (PKR)"; "WEEKLY" -> "Weekly limit (PKR)"; else -> "Monthly limit (PKR)" }) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth()
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Roll over unused", style = MaterialTheme.typography.bodyMedium)
-                        Text("Add last month's leftover to this month", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (period == "MONTHLY" && category != Budget.OVERALL) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Roll over unused", style = MaterialTheme.typography.bodyMedium)
+                            Text("Add last month's leftover to this month", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(rollover, { rollover = it })
                     }
-                    Switch(rollover, { rollover = it })
+                }
+                if (category == Budget.OVERALL && period == "MONTHLY") {
+                    Text("Home shows what is left of this each month, with a safe amount per day.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (existing != null) {
                     TextButton(onClick = { confirmDelete = true }) { Text("Remove budget", color = MaterialTheme.colorScheme.error) }
@@ -267,7 +308,8 @@ private fun BudgetDialog(existing: Budget?, categories: List<String>, onDismiss:
             TextButton(
                 enabled = minor != null && minor > 0 && category.isNotBlank(),
                 onClick = {
-                    scope.launch(Dispatchers.IO) { AppDb.get(ctx).budgets().put(Budget(category, minor!!, rollover)) }
+                    val b = Budget(category, minor!!, rollover && period == "MONTHLY", period)
+                    scope.launch(Dispatchers.IO) { AppDb.get(ctx).budgets().put(b) }
                     onDismiss()
                 }
             ) { Text("Save") }
@@ -276,13 +318,13 @@ private fun BudgetDialog(existing: Budget?, categories: List<String>, onDismiss:
     )
 
     if (picking) {
-        PickerDialog("Category", categories, category, { picking = false }, allowNew = "New category") { c ->
-            if (c != null) category = c
+        CategorySheet("Budget for", categories, category, { picking = false }) { c ->
+            category = c
             picking = false
         }
     }
     if (confirmDelete && existing != null) {
-        ConfirmDialog("Remove the ${existing.category} budget?", "Transactions are not affected.", "Remove", { confirmDelete = false }) {
+        ConfirmDialog("Remove the $label budget?", "Transactions are not affected.", "Remove", { confirmDelete = false }) {
             scope.launch(Dispatchers.IO) { AppDb.get(ctx).budgets().delete(existing) }
             onDismiss()
         }
@@ -293,7 +335,7 @@ private fun BudgetDialog(existing: Budget?, categories: List<String>, onDismiss:
 @Composable
 fun FundDialog(existing: Fund?, kind: String, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
     val isGoal = kind == "GOAL"
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var target by remember { mutableStateOf(existing?.targetMinor?.let { Format.toInput(it) } ?: "") }

@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun FundDetailScreen(fundId: Long, data: AppData, onBack: () -> Unit, onOpenTxn: (Txn) -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
     val f = data.fund(fundId)
     var editing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }

@@ -80,7 +80,8 @@ fun TxnDetailSheet(
     onSplit: (Txn) -> Unit
 ) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
+    val snack = LocalSnack.current
     var dialog by remember { mutableStateOf<String?>(null) }   // which dialog is open
     val children = data.children(t)
     val parent = t.splitParentId?.let { id -> data.txns.firstOrNull { it.id == id } }
@@ -182,7 +183,7 @@ fun TxnDetailSheet(
             }
 
             Spacer(Modifier.height(16.dp))
-            OutlinedButton(onClick = { dialog = "delete" }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { onDismiss(); deleteWithUndo(ctx, scope, snack, t) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Delete", color = MaterialTheme.colorScheme.error)
             }
             Spacer(Modifier.height(24.dp))
@@ -190,9 +191,13 @@ fun TxnDetailSheet(
     }
 
     when (dialog) {
-        "category" -> PickerDialog("Category", data.categories, t.category, { dialog = null }, allowNew = "New category") { c ->
+        "category" -> CategorySheet(
+            "Category", if (t.direction == "CREDIT") data.incomeCategories + data.spendCategories else data.spendCategories + data.incomeCategories,
+            t.category, { dialog = null }
+        ) { c ->
             dialog = null
-            if (c != null) io { Actions.recategorize(ctx, t, c) }
+            io { Actions.recategorize(ctx, t, c) }
+            snack.show("Moved to $c. Future payments to this payee too.", null, null)
         }
         "fund" -> PickerDialog("Assign to fund or goal", data.funds.filter { !it.archived }.map { it.name }, data.fund(t.fundId)?.name, { dialog = null }, noneLabel = "No fund") { name ->
             dialog = null
@@ -208,14 +213,6 @@ fun TxnDetailSheet(
         ) { person ->
             dialog = null
             if (person.isNotBlank()) io { Actions.markAsLoan(ctx, t, person) }
-        }
-        "delete" -> ConfirmDialog(
-            "Delete this transaction?",
-            "It will only come back if the same message is imported again.",
-            "Delete", { dialog = null }
-        ) {
-            io { Actions.delete(ctx, t) }
-            onDismiss()
         }
     }
 }
@@ -259,117 +256,12 @@ fun TextDialog(title: String, initial: String, confirm: String, onDismiss: () ->
     )
 }
 
-/**
- * Add a transaction by hand, or edit an existing one ([editing] not null).
- * [presetAccountId] picks the account when adding (e.g. from an account card).
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun EntrySheet(data: AppData, editing: Txn?, onDismiss: () -> Unit) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val firstAccount = data.accounts.firstOrNull { it.kind == "CASH" && !it.archived } ?: data.accounts.firstOrNull { !it.archived }
-
-    var amount by remember { mutableStateOf(editing?.let { Format.toInput(it.amountMinor) } ?: "") }
-    var credit by remember { mutableStateOf(editing?.direction == "CREDIT") }
-    var accountId by remember { mutableStateOf(editing?.accountId ?: firstAccount?.id) }
-    var category by remember { mutableStateOf(editing?.category ?: Categorizer.OTHER) }
-    var payee by remember { mutableStateOf(editing?.counterparty ?: "") }
-    var note by remember { mutableStateOf(editing?.note ?: "") }
-    var fundId by remember { mutableStateOf(editing?.fundId) }
-    var timestamp by remember { mutableStateOf(editing?.timestamp ?: System.currentTimeMillis()) }
-    var dialog by remember { mutableStateOf<String?>(null) }
-
-    val parsed = Format.parseMinor(amount)
-    val valid = parsed != null && parsed > 0 && accountId != null
-
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(if (editing == null) "Add transaction" else "Edit transaction", style = MaterialTheme.typography.titleLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!credit, { credit = false }, { Text("Money out") })
-                FilterChip(credit, { credit = true }, { Text("Money in") })
-            }
-            OutlinedTextField(
-                amount, { amount = it }, label = { Text("Amount (PKR)") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                textStyle = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(payee, { payee = it }, label = { Text(if (credit) "From" else "Paid to") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            if (data.accounts.isEmpty()) {
-                Text("Add an account first on the Accounts tab.", color = LedgerTheme.colors.warning, style = MaterialTheme.typography.bodySmall)
-            }
-            FieldButton("Account", data.account(accountId)?.name ?: "Choose") { dialog = "account" }
-            FieldButton("Category", category) { dialog = "category" }
-            FieldButton("Fund", data.fund(fundId)?.name ?: "None") { dialog = "fund" }
-            FieldButton("Date", Format.date(timestamp)) { dialog = "date" }
-            OutlinedTextField(note, { note = it }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
-            Button(
-                enabled = valid,
-                onClick = {
-                    val e = Actions.Entry(parsed!!, credit, accountId!!, category, payee, timestamp, note, fundId)
-                    scope.launch(Dispatchers.IO) {
-                        if (editing == null) Actions.addManual(ctx, e) else Actions.update(ctx, editing, e)
-                    }
-                    onDismiss()
-                },
-                modifier = Modifier.fillMaxWidth().height(52.dp)
-            ) { Text(if (editing == null) "Add" else "Save") }
-            Spacer(Modifier.height(16.dp))
-        }
-    }
-
-    when (dialog) {
-        "account" -> PickerDialog("Account", data.accounts.filter { !it.archived }.map { it.name }, data.account(accountId)?.name, { dialog = null }) { name ->
-            accountId = data.accounts.firstOrNull { it.name == name }?.id ?: accountId; dialog = null
-        }
-        "category" -> PickerDialog("Category", data.categories, category, { dialog = null }, allowNew = "New category") { c ->
-            if (c != null) category = c; dialog = null
-        }
-        "fund" -> PickerDialog("Fund", data.funds.filter { !it.archived }.map { it.name }, data.fund(fundId)?.name, { dialog = null }, noneLabel = "No fund") { name ->
-            fundId = data.funds.firstOrNull { it.name == name }?.id; dialog = null
-        }
-        "date" -> {
-            // The date picker works in UTC days; keep the original time of day.
-            val state = rememberDatePickerState(
-                initialSelectedDateMillis = Format.localDate(timestamp).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-            )
-            DatePickerDialog(
-                onDismissRequest = { dialog = null },
-                confirmButton = {
-                    TextButton(onClick = {
-                        state.selectedDateMillis?.let { utc ->
-                            val day = Instant.ofEpochMilli(utc).atZone(ZoneOffset.UTC).toLocalDate()
-                            val time = Instant.ofEpochMilli(timestamp).atZone(Format.zone).toLocalTime() ?: LocalTime.NOON
-                            timestamp = day.atTime(time).atZone(Format.zone).toInstant().toEpochMilli()
-                        }
-                        dialog = null
-                    }) { Text("OK") }
-                },
-                dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } }
-            ) { DatePicker(state) }
-        }
-    }
-}
-
-@Composable
-private fun FieldButton(label: String, value: String, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(12.dp)) {
-        Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-    }
-}
-
 /** Split one payment into parts with their own categories. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SplitSheet(t: Txn, data: AppData, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
 
     class PartState(amount: String, category: String) {
         var amount by mutableStateOf(amount)
@@ -442,9 +334,19 @@ fun SplitSheet(t: Txn, data: AppData, onDismiss: () -> Unit) {
     }
 
     picking?.let { i ->
-        PickerDialog("Category", data.categories, parts[i].category, { picking = null }, allowNew = "New category") { c ->
-            if (c != null) parts[i].category = c
+        CategorySheet("Category", data.spendCategories, parts[i].category, { picking = null }) { c ->
+            parts[i].category = c
             picking = null
+        }
+    }
+}
+
+/** Deletes now and offers Undo, instead of asking "are you sure?" first. */
+fun deleteWithUndo(ctx: android.content.Context, scope: kotlinx.coroutines.CoroutineScope, snack: Snack, t: Txn) {
+    scope.launch {
+        val gone = withContext(Dispatchers.IO) { Actions.delete(ctx, t) }
+        snack.show("Deleted ${Format.title(t.counterparty ?: "transaction")}", "Undo") {
+            scope.launch(Dispatchers.IO) { Actions.restore(ctx, gone) }
         }
     }
 }

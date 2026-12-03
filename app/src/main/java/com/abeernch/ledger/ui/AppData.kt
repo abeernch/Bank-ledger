@@ -3,11 +3,13 @@ package com.abeernch.ledger.ui
 import com.abeernch.ledger.category.Categorizer
 import com.abeernch.ledger.data.Account
 import com.abeernch.ledger.data.Budget
+import com.abeernch.ledger.data.CategoryStyle
 import com.abeernch.ledger.data.Debt
 import com.abeernch.ledger.data.Fund
 import com.abeernch.ledger.data.LockEvent
 import com.abeernch.ledger.data.Rule
 import com.abeernch.ledger.data.SavingsLock
+import com.abeernch.ledger.data.Scheduled
 import com.abeernch.ledger.data.Txn
 import com.abeernch.ledger.data.Unparsed
 
@@ -21,10 +23,13 @@ data class AppData(
     val rules: List<Rule> = emptyList(),
     val unparsed: List<Unparsed> = emptyList(),
     val locks: List<SavingsLock> = emptyList(),
-    val lockEvents: List<LockEvent> = emptyList()      // newest first
+    val lockEvents: List<LockEvent> = emptyList(),      // newest first
+    val scheduled: List<Scheduled> = emptyList(),
+    val categoryStyles: List<CategoryStyle> = emptyList()
 ) {
     private val accountById = accounts.associateBy { it.id }
     private val fundById = funds.associateBy { it.id }
+    private val hidden = categoryStyles.filter { it.hidden }.map { it.name }.toSet()
 
     fun account(id: Long?): Account? = id?.let { accountById[it] }
     fun fund(id: Long?): Fund? = id?.let { fundById[it] }
@@ -32,10 +37,26 @@ data class AppData(
     /** The name to show for a transaction's account. */
     fun accountName(t: Txn): String = account(t.accountId)?.name ?: t.bank
 
-    /** Built-in categories plus any the user made. */
+    val activeAccounts: List<Account> get() = accounts.filter { !it.archived }
+
+    /** Built-in categories plus any the user made, without hidden ones. */
     val categories: List<String>
-        get() = (Categorizer.builtIn + rules.map { it.category } + budgets.map { it.category } + txns.map { it.category })
-            .distinct()
+        get() = (Categorizer.builtIn + categoryStyles.map { it.name } + rules.map { it.category } +
+            budgets.map { it.category }.filter { it != Budget.OVERALL } + txns.map { it.category })
+            .distinct().filter { it !in hidden }
+
+    /** Categories for spending (no Income, no Transfers), most used first. */
+    val spendCategories: List<String>
+        get() {
+            val use = txns.groupingBy { it.category }.eachCount()
+            return categories.filter { it != Categorizer.INCOME && it != Categorizer.TRANSFERS }
+                .sortedByDescending { use[it] ?: 0 }
+        }
+
+    val incomeCategories: List<String>
+        get() = listOf(Categorizer.INCOME) + categories.filter { c ->
+            c != Categorizer.INCOME && txns.any { it.category == c && it.direction == "CREDIT" }
+        }
 
     fun locksFor(accountId: Long): List<SavingsLock> = locks.filter { it.accountId == accountId }
 

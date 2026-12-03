@@ -107,10 +107,15 @@ data class Fund(
 /** Monthly limit for one category. With rollover, last month's unused amount is added. */
 @Entity(tableName = "budget")
 data class Budget(
-    @PrimaryKey val category: String,
+    @PrimaryKey val category: String,   // or Budget.OVERALL for one limit on all spending
     val limitMinor: Long,
-    val rollover: Boolean = false
-)
+    val rollover: Boolean = false,      // monthly only
+    val period: String = "MONTHLY"      // DAILY, WEEKLY, MONTHLY (added in database version 4)
+) {
+    companion object {
+        const val OVERALL = "*overall*"
+    }
+}
 
 /** Money lent to or borrowed from a person. */
 @Entity(tableName = "debt")
@@ -161,4 +166,45 @@ data class LockEvent(
     val at: Long,
     val reason: String,         // CREATE, ADD, RELEASE, AUTO
     val txnId: Long? = null
+)
+
+// ---- added in database version 4 ----
+
+/**
+ * Something that repeats: rent, a subscription, a bill, a salary.
+ *
+ * mode AUTO: recorded automatically when due (cash payments, standing orders with no SMS).
+ * mode BILL: you get a reminder; it is marked paid when a matching bank message arrives,
+ *            or by tapping "Mark paid".
+ *
+ * Dates are stored as epoch days (LocalDate.toEpochDay) so time zones never shift them.
+ */
+@Entity(tableName = "scheduled")
+data class Scheduled(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val amountMinor: Long,
+    val direction: String,          // DEBIT or CREDIT
+    val category: String,
+    val accountId: Long? = null,
+    val fundId: Long? = null,
+    val frequency: String,          // WEEKLY, MONTHLY, QUARTERLY, YEARLY
+    val anchorDay: Int,             // day of month (1..31) or day of week (1..7) it falls on
+    val nextDue: Long,              // epoch day
+    val mode: String,               // AUTO or BILL
+    val matchKeyword: String? = null,   // bank message payee that marks a BILL paid, e.g. "IESCO"
+    val remindDaysBefore: Int = 1,
+    val active: Boolean = true,
+    val lastPaidDay: Long? = null,
+    val lastTxnId: Long? = null,
+    val note: String? = null
+)
+
+/** Icon and colour for a category the user created. Built-in categories have fixed styles. */
+@Entity(tableName = "category_style")
+data class CategoryStyle(
+    @PrimaryKey val name: String,
+    val iconKey: String,
+    val color: Long,
+    val hidden: Boolean = false
 )

@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [Txn::class, Unparsed::class, Rule::class, Alias::class, Account::class, Fund::class, Budget::class, Debt::class, SavingsLock::class, LockEvent::class],
-    version = 3,
+    entities = [Txn::class, Unparsed::class, Rule::class, Alias::class, Account::class, Fund::class, Budget::class, Debt::class, SavingsLock::class, LockEvent::class, Scheduled::class, CategoryStyle::class],
+    version = 4,
     exportSchema = false
 )
 abstract class AppDb : RoomDatabase() {
@@ -23,6 +23,8 @@ abstract class AppDb : RoomDatabase() {
     abstract fun debts(): DebtDao
     abstract fun locks(): LockDao
     abstract fun lockEvents(): LockEventDao
+    abstract fun scheduled(): ScheduledDao
+    abstract fun categoryStyles(): CategoryStyleDao
 
     companion object {
         const val FILE_NAME = "ledger.db"
@@ -31,7 +33,7 @@ abstract class AppDb : RoomDatabase() {
 
         fun get(context: Context): AppDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDb::class.java, FILE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
                 .also { instance = it }
         }
@@ -101,6 +103,24 @@ abstract class AppDb : RoomDatabase() {
                     "CREATE TABLE IF NOT EXISTS lock_event (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
                         "lockId INTEGER NOT NULL, lockName TEXT NOT NULL, deltaMinor INTEGER NOT NULL, " +
                         "at INTEGER NOT NULL, reason TEXT NOT NULL, txnId INTEGER)"
+                )
+            }
+        }
+
+        /** Version 3 -> 4: budget periods, recurring items, custom category styles. Nothing removed. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE budget ADD COLUMN period TEXT NOT NULL DEFAULT 'MONTHLY'")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS scheduled (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "name TEXT NOT NULL, amountMinor INTEGER NOT NULL, direction TEXT NOT NULL, category TEXT NOT NULL, " +
+                        "accountId INTEGER, fundId INTEGER, frequency TEXT NOT NULL, anchorDay INTEGER NOT NULL, " +
+                        "nextDue INTEGER NOT NULL, mode TEXT NOT NULL, matchKeyword TEXT, remindDaysBefore INTEGER NOT NULL, " +
+                        "active INTEGER NOT NULL, lastPaidDay INTEGER, lastTxnId INTEGER, note TEXT)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS category_style (name TEXT PRIMARY KEY NOT NULL, " +
+                        "iconKey TEXT NOT NULL, color INTEGER NOT NULL, hidden INTEGER NOT NULL)"
                 )
             }
         }

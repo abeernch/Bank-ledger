@@ -38,6 +38,26 @@ class Prefs(context: Context) {
         get() = p.getBoolean("bill_reminders", true)
         set(v) = p.edit().putBoolean("bill_reminders", v).apply()
 
+    /** CALM, COACH or STRICT. See logic/Voice.kt. */
+    var voice: String
+        get() = p.getString("voice", "CALM") ?: "CALM"
+        set(v) = p.edit().putString("voice", v).apply()
+
+    /** Evening "today you spent" notification. */
+    var dailySummary: Boolean
+        get() = p.getBoolean("daily_summary", false)
+        set(v) = p.edit().putBoolean("daily_summary", v).apply()
+
+    /** First-run setup finished (or skipped). */
+    var onboarded: Boolean
+        get() = p.getBoolean("onboarded", false)
+        set(v) = p.edit().putBoolean("onboarded", v).apply()
+
+    /** Account picked last time in the add screen, so it is preselected next time. */
+    var lastAccountId: Long
+        get() = p.getLong("last_account", -1L)
+        set(v) = p.edit().putLong("last_account", v).apply()
+
     /** Remembers which alerts were already shown, e.g. "Food|2026-10|80". */
     fun alertShown(key: String): Boolean = p.getBoolean("alert:$key", false)
 

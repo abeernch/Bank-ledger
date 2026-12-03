@@ -20,6 +20,12 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +40,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -68,17 +79,19 @@ sealed interface Route {
     data object Review : Route
     data object Rules : Route
     data object People : Route
+    data object Categories : Route
     data class FundDetail(val id: Long) : Route
 }
 
 private data class Tab(val label: String, val icon: Int)
 
+// Four tabs around a centre + button.
 private val tabs = listOf(
     Tab("Home", R.drawable.ic_home),
     Tab("Activity", R.drawable.ic_activity),
-    Tab("Budgets", R.drawable.ic_budget),
-    Tab("Accounts", R.drawable.ic_wallet),
-    Tab("Insights", R.drawable.ic_insights)
+    Tab("Plan", R.drawable.ic_budget),
+    Tab("Accounts", R.drawable.ic_wallet)
+)
 )
 
 class MainActivity : FragmentActivity() {
@@ -164,8 +177,11 @@ class MainActivity : FragmentActivity() {
         val unparsed by db.unparsed().all().collectAsState(initial = emptyList())
         val locks by db.locks().all().collectAsState(initial = emptyList())
         val lockEvents by db.lockEvents().all().collectAsState(initial = emptyList())
-        val data = remember(txns, accounts, funds, budgets, debts, rules, unparsed, locks, lockEvents) {
-            AppData(txns, accounts, funds, budgets, debts, rules, unparsed, locks, lockEvents)
+        val scheduled by db.scheduled().all().collectAsState(initial = emptyList())
+        val categoryStyles by db.categoryStyles().all().collectAsState(initial = emptyList())
+        val data = remember(txns, accounts, funds, budgets, debts, rules, unparsed, locks, lockEvents, scheduled, categoryStyles) {
+            Palette.custom = categoryStyles.associate { it.name to Palette.CategoryStyle(Palette.iconFor(it.iconKey), androidx.compose.ui.graphics.Color(it.color)) }
+            AppData(txns, accounts, funds, budgets, debts, rules, unparsed, locks, lockEvents, scheduled, categoryStyles)
         }
 
         var tab by rememberSaveable { mutableStateOf(0) }
@@ -174,11 +190,52 @@ class MainActivity : FragmentActivity() {
         var editing by remember { mutableStateOf<Txn?>(null) }
         var adding by remember { mutableStateOf(false) }
         var splitting by remember { mutableStateOf<Txn?>(null) }
+        var addMenu by remember { mutableStateOf(false) }
+        var quickAdd by remember { mutableStateOf<Boolean?>(null) }     // true = start with voice
+        var prefill by remember { mutableStateOf<Prefill?>(null) }
+        var recurringNew by remember { mutableStateOf(false) }
+        var scanning by remember { mutableStateOf(false) }
+        var planSection by rememberSaveable { mutableStateOf(0) }
+        var insights by rememberSaveable { mutableStateOf(false) }
+        var addBudget by remember { mutableStateOf(false) }
+        var onboarding by remember { mutableStateOf(!prefs.onboarded) }
+        val snackHost = remember { SnackbarHostState() }
+        val snack = remember {
+            Snack { message, action, onAction ->
+                AppScope.launch {
+                    snackHost.currentSnackbarData?.dismiss()
+                    val r = snackHost.showSnackbar(message, action, withDismissAction = action == null, duration = SnackbarDuration.Short)
+                    if (r == SnackbarResult.ActionPerformed) onAction?.invoke()
+                }
+            }
+        }
+
+        // Receipt scan: camera photo, then the on-device text reader fills in the entry.
+        val scanFile = remember { java.io.File(ctx.cacheDir, "scan.jpg") }
+        val scanUri = remember { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", scanFile) }
+        fun readReceipt(uri: android.net.Uri) {
+            scanning = true
+            AppScope.launch {
+                val (info, path) = withContext(Dispatchers.IO) {
+                    val path = AddActions.keepReceipt(ctx, uri)
+                    val info = try { AddActions.readReceipt(ctx, android.net.Uri.fromFile(java.io.File(path))) } catch (e: Exception) { com.abeernch.ledger.logic.ReceiptInfo(null, null, null) }
+                    info to path
+                }
+                scanning = false
+                prefill = Prefill(info.totalMinor, info.merchant?.let { Format.title(it) }, info.date, path)
+                adding = true
+                if (info.totalMinor == null) snack.show("Couldn't read the total. Type it in; the photo is attached.", null, null)
+            }
+        }
+        val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) readReceipt(scanUri) }
+        val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) readReceipt(uri) }
+        var scanChoice by remember { mutableStateOf(false) }
         var importing by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
 
         BackHandler(enabled = stack.isNotEmpty()) { stack.removeAt(stack.lastIndex) }
         BackHandler(enabled = stack.isEmpty() && tab != 0) { tab = 0 }
+        LaunchedEffect(Unit) { withContext(Dispatchers.IO) { com.abeernch.ledger.alerts.RecurringRunner.run(ctx) } }
 
         fun runImport() {
             if (importing) return
@@ -238,40 +295,60 @@ class MainActivity : FragmentActivity() {
         val back: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
 
         val top = stack.lastOrNull()
-        CompositionLocalProvider(LocalGuard provides guard) {
-            if (top != null) {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    when (top) {
-                        Route.Settings -> SettingsScreen(settings, setup, importing, { if (smsGranted) runImport() else setup.onSms() }, go, back, data.unparsed.size)
-                        Route.Review -> ReviewScreen(data, back)
-                        Route.Rules -> RulesScreen(data, back)
-                        Route.People -> PeopleScreen(data, back)
-                        is Route.FundDetail -> FundDetailScreen(top.id, data, back, openTxn)
-                    }
-                }
-            } else {
-                Scaffold(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    bottomBar = {
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
-                            tabs.forEachIndexed { i, t ->
-                                NavigationBarItem(
-                                    selected = tab == i,
-                                    onClick = { tab = i },
-                                    icon = { Icon(painterResource(t.icon), null) },
-                                    label = { Text(t.label) }
-                                )
-                            }
+        if (onboarding) {
+            Onboarding(setup) { onboarding = false }
+            return
+        }
+        CompositionLocalProvider(LocalGuard provides guard, LocalSnack provides snack) {
+            Box(Modifier.fillMaxSize()) {
+                if (top != null) {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        when (top) {
+                            Route.Settings -> SettingsScreen(
+                                settings, setup, importing, { if (smsGranted) runImport() else setup.onSms() }, go, back,
+                                data.unparsed.size, data
+                            ) { stack.clear(); onboarding = true }
+                            Route.Review -> ReviewScreen(data, back)
+                            Route.Rules -> RulesScreen(data, back)
+                            Route.People -> PeopleScreen(data, back)
+                            Route.Categories -> CategoriesScreen(data, back)
+                            is Route.FundDetail -> FundDetailScreen(top.id, data, back, openTxn)
                         }
                     }
-                ) { padding ->
-                    val m = Modifier.padding(padding)
-                    when (tab) {
-                        0 -> HomeScreen(data, prefs.myName, setup, openTxn, go, { tab = it }, m)
-                        1 -> ActivityScreen(data, openTxn, { adding = true }, m)
-                        2 -> BudgetsScreen(data, go, m)
-                        3 -> AccountsScreen(data, go, m)
-                        else -> InsightsScreen(data, m)
+                } else {
+                    Scaffold(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        bottomBar = {
+                            BottomBar(tab, { tab = it }) { addMenu = true }
+                        }
+                    ) { padding ->
+                        val m = Modifier.padding(padding)
+                        when (tab) {
+                            0 -> HomeScreen(
+                                data, prefs.myName, setup, openTxn, go,
+                                onTab = { t -> if (t == 1) insights = false; tab = t },
+                                onPlan = { s -> planSection = s; tab = 2 },
+                                onAddBudget = { planSection = 0; addBudget = true; tab = 2 },
+                                modifier = m
+                            )
+                            1 -> ActivityScreen(data, openTxn, insights, { insights = it }, m)
+                            2 -> BudgetsScreen(data, go, planSection, { planSection = it }, addBudget, { addBudget = false }, m)
+                            else -> AccountsScreen(data, go, m)
+                        }
+                    }
+                }
+
+                SnackbarHost(snackHost, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (top == null) 84.dp else 12.dp))
+
+                if (scanning) {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f)), contentAlignment = Alignment.Center) {
+                        LedgerCard(Modifier.padding(48.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+                                Spacer(Modifier.width(16.dp))
+                                Text("Reading receipt…")
+                            }
+                        }
                     }
                 }
             }
@@ -287,8 +364,39 @@ class MainActivity : FragmentActivity() {
                     onSplit = { openTxnId = null; splitting = it }
                 )
             }
-            if (adding || editing != null) EntrySheet(data, editing) { adding = false; editing = null }
+            if (addMenu) AddMenuSheet(
+                onDismiss = { addMenu = false },
+                onType = { quickAdd = false },
+                onVoice = { quickAdd = true },
+                onScan = { scanChoice = true },
+                onManual = { prefill = null; adding = true },
+                onRecurring = { recurringNew = true }
+            )
+            quickAdd?.let { voice -> QuickAddSheet(data, voice) { quickAdd = null } }
+            if (adding || editing != null) EntrySheet(data, editing, prefill) { adding = false; editing = null; prefill = null }
             splitting?.let { SplitSheet(it, data) { splitting = null } }
+            if (recurringNew) ScheduledSheet(data, null) { recurringNew = false }
+            if (scanChoice) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { scanChoice = false },
+                    title = { Text("Scan a receipt") },
+                    text = { Text("The total, shop name and date are read on your phone. Nothing is uploaded.") },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            scanChoice = false
+                            try { camera.launch(scanUri) } catch (e: android.content.ActivityNotFoundException) {
+                                Toast.makeText(ctx, "No camera app found.", Toast.LENGTH_LONG).show()
+                            }
+                        }) { Text("Take photo") }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            scanChoice = false
+                            gallery.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }) { Text("From gallery") }
+                    }
+                )
+            }
         }
 
         when (val ask = pinAsk) {
@@ -331,6 +439,59 @@ class MainActivity : FragmentActivity() {
             .setNegativeButtonText("Use PIN")
             .build()
         prompt.authenticate(info)
+    }
+}
+
+/** Four tabs with a raised + in the middle. */
+@Composable
+private fun BottomBar(tab: Int, onTab: (Int) -> Unit, onAdd: () -> Unit) {
+    val c = LedgerTheme.colors
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Column {
+            androidx.compose.material3.HorizontalDivider(color = c.cardBorder)
+            Row(
+                Modifier.fillMaxWidth().navigationBarsPadding().height(68.dp).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { i, t ->
+                    if (i == 2) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            androidx.compose.material3.FloatingActionButton(
+                                onClick = onAdd,
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                                elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(2.dp, 4.dp),
+                                modifier = Modifier.size(56.dp)
+                            ) { Icon(painterResource(R.drawable.ic_add), "Add", Modifier.size(26.dp)) }
+                        }
+                    }
+                    val on = tab == i
+                    Column(
+                        Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                            .clickable { onTab(i) }.padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                                .background(if (on) c.accentSoft else androidx.compose.ui.graphics.Color.Transparent)
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                painterResource(t.icon), null, Modifier.size(22.dp),
+                                tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            t.label, style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium,
+                            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

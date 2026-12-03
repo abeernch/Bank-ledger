@@ -128,6 +128,10 @@ object Ingest {
                 BudgetAlerts.check(context, t.category)
             }
         }
+        if (live && !final.isTransfer) {
+            // A bank message that pays a scheduled bill marks it paid.
+            final = com.abeernch.ledger.alerts.RecurringRunner.matchBill(context, final)
+        }
         if (live) {
             // Savings locks: never during history import, so old credits are not locked again.
             SavingsAlerts.autoLock(context, final)

@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 fun ReviewScreen(data: AppData, onBack: () -> Unit) {
     val context = LocalContext.current
     val db = remember { AppDb.get(context) }
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
     val items = data.unparsed
 
     Column(Modifier.fillMaxSize()) {

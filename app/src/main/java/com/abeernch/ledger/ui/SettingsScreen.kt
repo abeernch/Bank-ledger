@@ -62,10 +62,12 @@ fun SettingsScreen(
     onImport: () -> Unit,
     onGo: (Route) -> Unit,
     onBack: () -> Unit,
-    unparsedCount: Int
+    unparsedCount: Int,
+    data: AppData,
+    onRerunSetup: () -> Unit
 ) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
     val prefs = remember { Prefs(ctx) }
     val guard = LocalGuard.current
     var myName by remember { mutableStateOf(prefs.myName) }
@@ -73,6 +75,9 @@ fun SettingsScreen(
     var billReminders by remember { mutableStateOf(prefs.billReminders) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var pdfMonth by remember { mutableStateOf(YearMonth.now()) }
+    var voice by remember { mutableStateOf(prefs.voice) }
+    var dailySummary by remember { mutableStateOf(prefs.dailySummary) }
+    var importUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_LONG).show()
 
@@ -94,6 +99,7 @@ fun SettingsScreen(
             toast("Backup saved. Keep it somewhere safe, like Google Drive.")
         }
     }
+    val csvIn = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> importUri = uri }
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val ok = withContext(Dispatchers.IO) { Backup.restore(ctx, uri) }
@@ -130,6 +136,27 @@ fun SettingsScreen(
                         FilterChip(settings.theme == "SYSTEM", { settings.onTheme("SYSTEM") }, { Text("Phone setting") })
                         FilterChip(settings.theme == "LIGHT", { settings.onTheme("LIGHT") }, { Text("Light") })
                         FilterChip(settings.theme == "DARK", { settings.onTheme("DARK") }, { Text("Dark") })
+                    }
+                }
+            }
+
+            item { SectionHeader("How Ledger talks to you") }
+            item {
+                LedgerCard(padding = 4.dp) {
+                    for (v in com.abeernch.ledger.logic.Voice.all) {
+                        androidx.compose.material3.Surface(onClick = { voice = v; prefs.voice = v }, color = androidx.compose.ui.graphics.Color.Transparent) {
+                            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.RadioButton(voice == v, { voice = v; prefs.voice = v })
+                                Column {
+                                    Text(com.abeernch.ledger.logic.Voice.name(v), fontWeight = FontWeight.SemiBold)
+                                    Text(com.abeernch.ledger.logic.Voice.sample(v), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    ToggleRow("Evening summary", "Around 9 pm: what you spent today", dailySummary) {
+                        dailySummary = it; prefs.dailySummary = it
                     }
                 }
             }
@@ -177,6 +204,8 @@ fun SettingsScreen(
             item { SectionHeader("Categories & messages") }
             item {
                 LedgerCard(padding = 4.dp) {
+                    LinkRow("Categories", "Add your own with an icon and colour, hide unused ones") { onGo(Route.Categories) }
+                    Divider()
                     LinkRow("Category rules", "Which payee goes to which category") { onGo(Route.Rules) }
                     Divider()
                     LinkRow("Messages to review", if (unparsedCount > 0) "$unparsedCount waiting" else "None waiting") { onGo(Route.Review) }
@@ -188,6 +217,8 @@ fun SettingsScreen(
                 LedgerCard(padding = 4.dp) {
                     LinkRow(if (importing) "Importing…" else "Import SMS history", "Safe to repeat. Already logged messages are skipped.") { if (!importing) onImport() }
                     Divider()
+                    LinkRow("Import from another app (CSV)", "Rolly, Wallet, Money Manager, bank statements") { csvIn.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "*/*")) }
+                    Divider()
                     LinkRow("Monthly statement (PDF)", "Totals, categories and every transaction") { dialog = "pdf" }
                     Divider()
                     LinkRow("Export all (CSV)", "Opens in Excel or Google Sheets") { csv.launch("ledger-${LocalDate.now()}.csv") }
@@ -195,6 +226,8 @@ fun SettingsScreen(
                     LinkRow("Back up", "Save all data to a file") { backup.launch("ledger-backup-${LocalDate.now()}.db") }
                     Divider()
                     LinkRow("Restore", "Replace all data with a backup file") { dialog = "restore" }
+                    Divider()
+                    LinkRow("Run setup again", "Access, your name, voice and budget") { onRerunSetup() }
                 }
             }
             item {
@@ -202,6 +235,21 @@ fun SettingsScreen(
                     "Ledger has no internet access. Your data never leaves this phone unless you export it.\nVersion ${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 20.dp)
+                )
+            }
+        }
+    }
+
+    importUri?.let { uri ->
+        val accounts = data.activeAccounts
+        PickerDialog("Import into which account?", accounts.map { it.name }, null, { importUri = null }) { name ->
+            val acc = accounts.firstOrNull { it.name == name }
+            importUri = null
+            if (acc != null) scope.launch {
+                val r = withContext(Dispatchers.IO) { AddActions.importCsv(ctx, uri, acc.id, data) }
+                toast(
+                    if (r.added == 0 && r.duplicates == 0) "No transactions found. The file needs Date and Amount columns."
+                    else "Imported ${r.added}" + (if (r.duplicates > 0) ", ${r.duplicates} already there" else "") + (if (r.skipped > 0) ", ${r.skipped} rows skipped" else "")
                 )
             }
         }

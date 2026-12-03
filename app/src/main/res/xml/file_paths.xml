@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Camera writes the receipt photo here before Ledger copies it. -->
+    <cache-path name="scans" path="." />
+</paths>

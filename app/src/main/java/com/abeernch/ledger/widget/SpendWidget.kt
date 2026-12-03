@@ -59,7 +59,7 @@ class SpendWidget : AppWidgetProvider() {
 
             val label: String
             val main: String
-            if (budgets.isNotEmpty()) {
+            if (budgets.any { it.period == "MONTHLY" }) {
                 val daysLeft = month.lengthOfMonth() - LocalDate.now().dayOfMonth + 1
                 val s = BudgetMath.summarize(budgets, txns, prevTxns, daysLeft)
                 label = if (s.leftMinor >= 0) "Left to spend" else "Over budget"

@@ -20,12 +20,14 @@ object Notifier {
     private const val CH_BUDGET = "budget"
     private const val CH_BILLS = "bills"
     private const val CH_SAVINGS = "savings"
+    private const val CH_SUMMARY = "summary"
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_BUDGET, "Budget alerts", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(CH_BILLS, "Bill reminders", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(CH_SAVINGS, "Savings locks", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CH_SUMMARY, "Daily summary", NotificationManager.IMPORTANCE_LOW))
     }
 
     fun budget(context: Context, id: Int, title: String, text: String) = post(context, CH_BUDGET, id, title, text)
@@ -33,6 +35,8 @@ object Notifier {
     fun bill(context: Context, id: Int, title: String, text: String) = post(context, CH_BILLS, id, title, text)
 
     fun savings(context: Context, id: Int, title: String, text: String) = post(context, CH_SAVINGS, id, title, text)
+
+    fun summary(context: Context, id: Int, title: String, text: String) = post(context, CH_SUMMARY, id, title, text)
 
     private fun post(context: Context, channel: String, id: Int, title: String, text: String) {
         if (Build.VERSION.SDK_INT >= 33 &&

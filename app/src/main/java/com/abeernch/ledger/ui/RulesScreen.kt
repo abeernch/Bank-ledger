@@ -40,7 +40,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun RulesScreen(data: AppData, onBack: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
     var keyword by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("") }
     var picking by remember { mutableStateOf(false) }

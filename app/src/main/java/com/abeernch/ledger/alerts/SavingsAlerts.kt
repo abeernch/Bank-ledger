@@ -48,10 +48,7 @@ object SavingsAlerts {
         }
         if (prefs.alertShown(key)) return
         prefs.markAlertShown(key)
-        Notifier.savings(
-            context, key.hashCode(),
-            "You dipped into locked savings",
-            "${account.name} is ${Format.money(-available)} below its locked amount. Top it up or release part of a lock."
-        )
+        val msg = com.abeernch.ledger.logic.Voice.dip(prefs.voice, account.name, Format.money(-available))
+        Notifier.savings(context, key.hashCode(), msg.title, msg.text)
     }
 }

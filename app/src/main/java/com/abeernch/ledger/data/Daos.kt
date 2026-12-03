@@ -219,3 +219,33 @@ interface LockEventDao {
     @Insert
     suspend fun insert(e: LockEvent)
 }
+
+@Dao
+interface ScheduledDao {
+    @Query("SELECT * FROM scheduled ORDER BY active DESC, nextDue")
+    fun all(): Flow<List<Scheduled>>
+
+    @Query("SELECT * FROM scheduled WHERE active = 1")
+    suspend fun activeNow(): List<Scheduled>
+
+    @Insert
+    suspend fun insert(s: Scheduled): Long
+
+    @Update
+    suspend fun update(s: Scheduled)
+
+    @Delete
+    suspend fun delete(s: Scheduled)
+}
+
+@Dao
+interface CategoryStyleDao {
+    @Query("SELECT * FROM category_style ORDER BY name")
+    fun all(): Flow<List<CategoryStyle>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(c: CategoryStyle)
+
+    @Query("DELETE FROM category_style WHERE name = :name")
+    suspend fun delete(name: String)
+}

@@ -45,12 +45,26 @@ object Actions {
         AppDb.get(ctx).txns().update(t.copy(note = note.trim().ifEmpty { null }))
     }
 
-    /** Deletes a transaction, its split parts, and its receipt photo. */
-    suspend fun delete(ctx: Context, t: Txn) {
+    /** What a delete removed, so Undo can put it back. */
+    data class Deleted(val txn: Txn, val children: List<Txn>)
+
+    /**
+     * Deletes a transaction and its split parts. The receipt photo is kept until the app
+     * restarts, so Undo can restore it; orphan photos are harmless and small.
+     */
+    suspend fun delete(ctx: Context, t: Txn): Deleted {
         val db = AppDb.get(ctx)
+        val kids = db.txns().children(t.id)
         db.txns().deleteChildren(t.id)
-        t.receiptPath?.let { File(it).delete() }
         db.txns().delete(t)
+        SpendWidget.refresh(ctx)
+        return Deleted(t, kids)
+    }
+
+    suspend fun restore(ctx: Context, d: Deleted) {
+        val db = AppDb.get(ctx)
+        db.txns().insert(d.txn)
+        d.children.forEach { db.txns().insert(it) }
         SpendWidget.refresh(ctx)
     }
 
@@ -90,11 +104,12 @@ object Actions {
         val counterparty: String?,
         val timestamp: Long,
         val note: String?,
-        val fundId: Long?
+        val fundId: Long?,
+        val receiptPath: String? = null
     )
 
-    /** Adds a transaction typed by hand (cash spending, a payment the bank did not text about). */
-    suspend fun addManual(ctx: Context, e: Entry) {
+    /** Adds a transaction typed by hand (cash spending, a payment the bank did not text about). Returns its id. */
+    suspend fun addManual(ctx: Context, e: Entry): Long {
         val db = AppDb.get(ctx)
         val acc = db.accounts().byId(e.accountId)
         val t = Txn(
@@ -104,10 +119,41 @@ object Actions {
             location = null, accountTail = null, balanceMinor = null, feeMinor = null, reference = null,
             category = e.category, source = Ingest.SOURCE_MANUAL, senderKey = "manual", isGeneric = false,
             rawText = "", hash = "manual-" + UUID.randomUUID(), accountId = e.accountId,
-            note = e.note?.trim()?.ifEmpty { null }, fundId = e.fundId, currency = acc?.currency ?: "PKR"
+            note = e.note?.trim()?.ifEmpty { null }, fundId = e.fundId, currency = acc?.currency ?: "PKR",
+            receiptPath = e.receiptPath
         )
         val id = db.txns().insert(t)
         Ingest.afterInsert(ctx, t.copy(id = id), live = true)
+        return id
+    }
+
+    /**
+     * Money moved between two of your own accounts: one row out of [fromId], one row into [toId],
+     * both marked as own transfer so they are not spending or income.
+     */
+    suspend fun addTransfer(ctx: Context, amountMinor: Long, fromId: Long, toId: Long, timestamp: Long, note: String?): List<Long> {
+        val db = AppDb.get(ctx)
+        val from = db.accounts().byId(fromId)
+        val to = db.accounts().byId(toId)
+        val tag = UUID.randomUUID().toString()
+        fun row(dir: String, acc: com.abeernch.ledger.data.Account?, other: com.abeernch.ledger.data.Account?) = Txn(
+            timestamp = timestamp, receivedAt = System.currentTimeMillis(), bank = acc?.name ?: "Cash", direction = dir,
+            channel = "TRANSFER", amountMinor = amountMinor, counterparty = other?.name, location = null, accountTail = null,
+            balanceMinor = null, feeMinor = null, reference = null, category = Categorizer.TRANSFERS, source = Ingest.SOURCE_MANUAL,
+            senderKey = "manual", isGeneric = false, rawText = "", hash = "transfer-$tag-$dir", accountId = acc?.id,
+            note = note?.trim()?.ifEmpty { null }, isTransfer = true, currency = acc?.currency ?: "PKR"
+        )
+        val ids = listOf(db.txns().insert(row("DEBIT", from, to)), db.txns().insert(row("CREDIT", to, from)))
+        com.abeernch.ledger.alerts.SavingsAlerts.checkDip(ctx, fromId)
+        SpendWidget.refresh(ctx)
+        return ids
+    }
+
+    /** Deletes rows by id, for Undo after an add. */
+    suspend fun deleteIds(ctx: Context, ids: List<Long>) {
+        val db = AppDb.get(ctx)
+        for (id in ids) db.txns().byId(id)?.let { db.txns().deleteChildren(it.id); db.txns().delete(it) }
+        SpendWidget.refresh(ctx)
     }
 
     /** Edits any transaction. The original message text is kept unchanged. */
@@ -117,7 +163,8 @@ object Actions {
                 amountMinor = e.amountMinor, direction = if (e.credit) "CREDIT" else "DEBIT",
                 accountId = e.accountId, category = e.category,
                 counterparty = e.counterparty?.trim()?.ifEmpty { null }, timestamp = e.timestamp,
-                note = e.note?.trim()?.ifEmpty { null }, fundId = e.fundId
+                note = e.note?.trim()?.ifEmpty { null }, fundId = e.fundId,
+                receiptPath = e.receiptPath ?: t.receiptPath
             )
         )
         SpendWidget.refresh(ctx)

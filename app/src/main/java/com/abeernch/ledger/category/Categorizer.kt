@@ -38,6 +38,28 @@ object Categorizer {
     ).flatMap { (cat, words) -> words.map { it to cat } }
 
     /**
+     * Everyday words people type or say in Quick add ("chai 150", "rickshaw 300").
+     * Checked after the user's own rules and the merchant rules.
+     */
+    val spokenRules: List<Pair<String, String>> = listOf(
+        FOOD to listOf("TEA", "CHAI", "LUNCH", "DINNER", "BREAKFAST", "NASHTA", "KHANA", "FOOD", "SNACK", "SNACKS",
+            "PARATHA", "BIRYANI", "ICE CREAM", "SAMOSA", "DOODH PATTI", "FRIES", "MEAL", "EAT"),
+        GROCERY to listOf("MILK", "DOODH", "SABZI", "VEGETABLES", "FRUIT", "RATION", "GROCERIES", "EGGS", "ANDAY",
+            "BREAD", "ROTI", "ATTA", "FLOUR", "SUGAR", "CHEENI", "MEAT", "GOSHT", "CHICKEN", "DAAL", "RICE", "CHAWAL"),
+        HEALTH to listOf("MEDICINE", "DAWAI", "DOCTOR", "TABLETS", "CHECKUP", "GYM"),
+        FUEL to listOf("CNG", "DIESEL", "TANKI"),
+        TRANSPORT to listOf("TAXI", "RICKSHAW", "BUS", "METRO", "TRAIN", "FARE", "TOLL", "CAR WASH", "TYRE", "MECHANIC", "OIL CHANGE", "RIDE"),
+        SHOPPING to listOf("CLOTHES", "KAPRAY", "SHOES", "JOOTAY", "GIFT", "TOYS"),
+        BILLS to listOf("RENT", "KIRAYA", "ELECTRICITY", "BIJLI", "GAS", "INTERNET", "WIFI", "MOBILE LOAD", "LOAD",
+            "RECHARGE", "PACKAGE", "MAID", "MASI", "DRIVER", "SCHOOL FEE", "FEES", "TUITION"),
+        SUBSCRIPTIONS to listOf("SUBSCRIPTION", "PRIME", "CHATGPT"),
+        INCOME to listOf("SALARY", "TANKHWAH", "BONUS", "FREELANCE", "PROFIT", "REFUND", "COMMISSION")
+    ).flatMap { (cat, words) -> words.map { it to cat } }
+
+    /** True if [keyword] appears in [name] by the same rules used for merchants. */
+    fun matchesKeyword(name: String, keyword: String): Boolean = matches(name.uppercase(), keyword.uppercase().trim())
+
+    /**
      * [rules] is (keyword, category), user rules first.
      * The first keyword found in the counterparty wins.
      */

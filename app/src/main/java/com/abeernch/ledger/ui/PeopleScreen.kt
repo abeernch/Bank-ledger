@@ -40,7 +40,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun PeopleScreen(data: AppData, onBack: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
     var adding by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<Debt?>(null) }
 
@@ -142,7 +142,7 @@ private fun DebtList(list: List<Debt>, onClick: (Debt) -> Unit) {
 @Composable
 private fun DebtDialog(onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
     var person by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
     var lent by remember { mutableStateOf(true) }

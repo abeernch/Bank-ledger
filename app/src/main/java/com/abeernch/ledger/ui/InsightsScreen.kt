@@ -38,7 +38,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 @Composable
-fun InsightsScreen(data: AppData, modifier: Modifier = Modifier) {
+fun InsightsScreen(data: AppData, modifier: Modifier = Modifier, showTitle: Boolean = true) {
     var month by remember { mutableStateOf(YearMonth.now()) }
     val zone = Format.zone
     val prev = month.minusMonths(1)
@@ -55,7 +55,10 @@ fun InsightsScreen(data: AppData, modifier: Modifier = Modifier) {
     val avg = Insights.dailyAverage(spent, Format.daysElapsed(month))
 
     LazyColumn(modifier.fillMaxSize().padding(horizontal = Gutter)) {
-        item { TabTitle("Insights") { MonthSwitcher(month) { month = it } } }
+        item {
+            if (showTitle) TabTitle("Insights") { MonthSwitcher(month) { month = it } }
+            else Row(Modifier.fillMaxWidth().padding(bottom = 12.dp)) { MonthSwitcher(month) { month = it } }
+        }
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -80,7 +83,23 @@ fun InsightsScreen(data: AppData, modifier: Modifier = Modifier) {
         item { SectionHeader("Last 6 months") }
         item { MonthChart(series, month) }
 
-        item { SectionHeader("By category") }
+        item { SectionHeader("Where it went") }
+        item {
+            val slices = changes.filter { it.thisMinor > 0 }.map { it.category to it.thisMinor }
+            if (slices.isNotEmpty()) {
+                LedgerCard {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        Donut(slices, 168.dp) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(Format.moneyShort(spent), style = MaterialTheme.typography.titleLarge)
+                                Text(Format.month(month), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
         item {
             LedgerCard(padding = 4.dp) {
                 if (changes.isEmpty()) EmptyState("No spending", "Nothing to compare yet.")
@@ -146,7 +165,7 @@ fun InsightsScreen(data: AppData, modifier: Modifier = Modifier) {
                 }
             }
         }
-        item { Spacer(Modifier.height(24.dp)) }
+        item { Spacer(Modifier.height(100.dp)) }
     }
 }
 

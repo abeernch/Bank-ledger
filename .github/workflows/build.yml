@@ -21,25 +21,41 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Parser tests
-        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon testDebugUnitTest 2>&1 | tee build.log
 
       - name: Build APK
-        run: ./gradlew --no-daemon assembleDebug
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon assembleDebug 2>&1 | tee -a build.log
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk Ledger-1.0.${{ github.run_number }}.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Ledger-1.1.${{ github.run_number }}.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Ledger-1.0.${{ github.run_number }}
-          path: Ledger-1.0.${{ github.run_number }}.apk
+          name: Ledger-1.1.${{ github.run_number }}
+          path: Ledger-1.1.${{ github.run_number }}.apk
 
       # A release page is the easiest place to download the APK from the phone.
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.0.${{ github.run_number }}" "Ledger-1.0.${{ github.run_number }}.apk" \
-            --title "Ledger 1.0.${{ github.run_number }}" \
+          gh release create "v1.1.${{ github.run_number }}" "Ledger-1.1.${{ github.run_number }}.apk" \
+            --title "Ledger 1.1.${{ github.run_number }}" \
             --notes "Built from ${{ github.sha }}. Install over the previous version, your data stays."
+          # Remove build-log pages left by failed builds.
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^buildlog-' | while read t; do gh release delete "$t" --yes --cleanup-tag; done || true
+
+      # A failed build publishes its log as a pre-release so it can be read without signing in.
+      - name: Publish build log on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          grep -E "^e: |error:|FAILED|What went wrong" -A3 build.log | head -300 > errors.txt || true
+          gh release create "buildlog-${{ github.run_number }}" build.log errors.txt --prerelease \
+            --title "Build log ${{ github.run_number }}" --notes "Failed build log"

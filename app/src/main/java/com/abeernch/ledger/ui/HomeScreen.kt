@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,10 +19,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,7 +40,7 @@ import com.abeernch.ledger.logic.Recurring
 import java.time.LocalDate
 import java.time.YearMonth
 
-/** What the Home tab needs to know about missing permissions. */
+/** What the app needs to know about missing permissions. */
 data class Setup(
     val needsSms: Boolean,
     val needsListener: Boolean,
@@ -48,6 +52,9 @@ data class Setup(
     val any: Boolean get() = needsSms || needsListener || needsNotifications
 }
 
+/** One thing coming up soon: a scheduled item or a payment Ledger spotted. */
+private data class Upcoming(val name: String, val amountMinor: Long, val date: LocalDate, val category: String, val credit: Boolean)
+
 @Composable
 fun HomeScreen(
     data: AppData,
@@ -56,26 +63,39 @@ fun HomeScreen(
     onOpenTxn: (Txn) -> Unit,
     onGo: (Route) -> Unit,
     onTab: (Int) -> Unit,
+    onPlan: (Int) -> Unit,
+    onAddBudget: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ctx = LocalContext.current
+    val snack = LocalSnack.current
+    var period by rememberSaveable { mutableIntStateOf(2) }   // 0 today, 1 week, 2 month
+    val today = LocalDate.now()
     val month = YearMonth.now()
-    val from = Format.monthStart(month)
-    val to = Format.monthEnd(month)
     val prev = month.minusMonths(1)
 
-    val monthTxns = remember(data.txns) { Money.inRange(data.txns, from, to) }
+    val (pFrom, pTo) = BudgetMath.window(listOf("DAILY", "WEEKLY", "MONTHLY")[period], today, Format.zone)
+    val periodTxns = remember(data.txns, period) { Money.inRange(data.txns, pFrom, pTo) }
+    val monthTxns = remember(data.txns) { Money.inRange(data.txns, Format.monthStart(month), Format.monthEnd(month)) }
     val prevTxns = remember(data.txns) { Money.inRange(data.txns, Format.monthStart(prev), Format.monthEnd(prev)) }
-    val spent = Money.spent(monthTxns)
-    val earned = Money.earned(monthTxns)
-    val summary = remember(data.txns, data.budgets) {
-        BudgetMath.summarize(data.budgets, monthTxns, prevTxns, Format.daysLeft(month))
+    val summary = remember(data.txns, data.budgets) { BudgetMath.summarize(data.budgets, monthTxns, prevTxns, Format.daysLeft(month)) }
+    val spent = Money.spent(periodTxns)
+    val earned = Money.earned(periodTxns)
+    val byCategory = remember(periodTxns) { BudgetMath.spendByCategory(periodTxns).entries.sortedByDescending { it.value }.map { it.key to it.value } }
+
+    val upcoming = remember(data.txns, data.scheduled) {
+        val horizon = today.plusDays(14)
+        val sched = data.scheduled.filter { it.active }.map {
+            Upcoming(it.name, it.amountMinor, LocalDate.ofEpochDay(it.nextDue), it.category, it.direction == "CREDIT")
+        }
+        val names = data.scheduled.map { it.name.uppercase() }.toSet()
+        val spotted = Recurring.detect(data.txns, today, Format.zone).filter { it.name.uppercase() !in names }
+            .map { Upcoming(Format.title(it.name), it.typicalMinor, it.nextDate, it.category, false) }
+        (sched + spotted).filter { !it.date.isAfter(horizon) }.sortedBy { it.date }
     }
-    val upcoming = remember(data.txns) {
-        Recurring.detect(data.txns, LocalDate.now(), Format.zone).filter { !it.nextDate.isAfter(LocalDate.now().plusDays(7)) && !it.nextDate.isBefore(LocalDate.now()) }
-    }
-    val over = summary.lines.filter { it.isOver }
+    val overBudgets = summary.lines.filter { it.isOver } + BudgetMath.shortTerm(data.budgets, data.txns, today, Format.zone).filter { it.isOver }
     val owedToMe = data.debts.filter { it.settledAt == null && it.direction == "LENT" }.sumOf { it.amountMinor }
-    val recent = Money.visible(data.txns).take(6)
+    val recent = Money.visible(data.txns).take(5)
     val firstName = myName.split(" ").firstOrNull { it.isNotBlank() }
 
     LazyColumn(modifier.fillMaxSize().padding(horizontal = Gutter)) {
@@ -85,24 +105,49 @@ fun HomeScreen(
                 subtitle = Format.todayLong()
             ) { CircleIconButton(R.drawable.ic_settings, "Settings") { onGo(Route.Settings) } }
         }
+        if (setup.any) item { SetupBanner(setup) }
+        item { Segmented(listOf("Today", "This week", "This month"), period, Modifier.fillMaxWidth().padding(vertical = 8.dp)) { period = it } }
 
-        if (setup.any) item { SetupCard(setup) }
-
-        item { Spacer(Modifier.height(8.dp)) }
+        // ---- Hero ----
         item {
-            HeroCard(
-                hasBudgets = data.budgets.isNotEmpty(),
-                spent = spent, earned = earned,
-                left = summary.leftMinor, total = summary.totalMinor, fraction = summary.fraction,
-                perDay = summary.perDayMinor, daysLeft = Format.daysLeft(month),
-                onSetBudget = { onTab(2) }
-            )
+            LedgerCard(padding = 20.dp) {
+                val c = LedgerTheme.colors
+                if (period == 2 && summary.hasAny) {
+                    val left = summary.leftMinor
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (left >= 0) "Left to spend" else "Over budget", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        Pill("${Format.daysLeft(month)} days left", c.accentSoft, MaterialTheme.colorScheme.primary)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    AnimatedMoney(kotlin.math.abs(left), if (left < 0) c.warning else MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(12.dp))
+                    Bar(summary.fraction)
+                    Spacer(Modifier.height(8.dp))
+                    Row {
+                        Text("${Format.number(summary.spentMinor)} of ${Format.number(summary.totalMinor)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        if (summary.perDayMinor > 0) Text("≈ ${Format.number(summary.perDayMinor)} a day", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                    }
+                } else {
+                    Text(listOf("Spent today", "Spent this week", "Spent this month")[period], style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    AnimatedMoney(spent, MaterialTheme.colorScheme.onSurface)
+                    if (period == 2 && !summary.hasAny) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = onAddBudget) { Text("Set a monthly budget") }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MiniStat("Money in", Format.money(earned), c.credit, Modifier.weight(1f))
+                    MiniStat("Money out", Format.money(spent), MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
+                }
+            }
         }
 
-        // Savings locks: what is actually free to spend across accounts
+        // ---- Savings locks: what is actually free ----
         if (data.locks.isNotEmpty()) {
             item {
-                val pkr = data.accounts.filter { !it.archived && it.currency == "PKR" }
+                val pkr = data.activeAccounts.filter { it.currency == "PKR" }
                 val locked = data.locks.filter { l -> pkr.any { it.id == l.accountId } }.sumOf { it.amountMinor }
                 val available = pkr.sumOf { Balances.account(it, data.txns) } - locked
                 LedgerCard(Modifier.padding(top = 10.dp), onClick = { onTab(3) }) {
@@ -111,10 +156,7 @@ fun HomeScreen(
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Available to use", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                Format.money(available), style = MaterialTheme.typography.titleMedium,
-                                color = if (available < 0) LedgerTheme.colors.warning else MaterialTheme.colorScheme.onSurface
-                            )
+                            Text(Format.money(available), style = MaterialTheme.typography.titleMedium, color = if (available < 0) LedgerTheme.colors.warning else MaterialTheme.colorScheme.onSurface)
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text("Locked", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -125,49 +167,70 @@ fun HomeScreen(
             }
         }
 
-        // Things that need a look
-        val alerts = buildList {
-            if (data.unparsed.isNotEmpty()) {
-                add(AlertItem(R.drawable.ic_warning, true, "${data.unparsed.size} messages could not be read", "Review them so nothing is missed") { onGo(Route.Review) })
-            }
-            for (l in over) {
-                add(AlertItem(Palette.category(l.category).icon, true, "${l.category} is over budget", "${Format.money(-l.leftMinor)} over this month") { onTab(2) })
-            }
-            for (u in upcoming) {
-                add(AlertItem(R.drawable.ic_calendar, false, "${Format.title(u.name)} due ${Format.dayHeader(u.nextDate)}", "Usually ${Format.money(u.typicalMinor)}") { onTab(4) })
-            }
-            if (owedToMe > 0) {
-                add(AlertItem(R.drawable.ic_person, false, "People owe you ${Format.money(owedToMe)}", "Open People & debts") { onGo(Route.People) })
-            }
-        }
-        if (alerts.isNotEmpty()) {
-            item { SectionHeader("Needs a look") }
+        // ---- Where it went ----
+        if (byCategory.isNotEmpty()) {
+            item { SectionHeader("Where it went", "Insights") { onTab(1) } }
             item {
-                LedgerCard(padding = 4.dp) {
-                    for (a in alerts) {
-                        AlertRow(a.icon, if (a.warn) LedgerTheme.colors.warning else MaterialTheme.colorScheme.primary, a.title, a.body, a.onClick)
+                LedgerCard(onClick = { onTab(1) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val top = byCategory.take(5)
+                        val rest = byCategory.drop(5).sumOf { it.second }
+                        Donut(top + if (rest > 0) listOf("Other" to rest) else emptyList(), 120.dp) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(Format.moneyShort(spent), style = MaterialTheme.typography.titleMedium)
+                                Text("spent", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for ((cat, v) in top) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    ColorDot(Palette.category(cat).color, 8.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(cat, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${(v * 100 / spent.coerceAtLeast(1))}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Accounts strip
-        if (data.accounts.any { !it.archived }) {
-            item { SectionHeader("Accounts", "Manage") { onTab(3) } }
+        // ---- Coming up ----
+        if (upcoming.isNotEmpty()) {
+            item { SectionHeader("Coming up", "Bills") { onPlan(1) } }
             item {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    for (a in data.accounts.filter { !it.archived }) {
-                        val balance = Balances.account(a, data.txns)
-                        LedgerCard(Modifier.widthIn(min = 128.dp).width(140.dp), onClick = { onTab(3) }, padding = 14.dp) {
-                            ColorDot(Color(a.color))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (u in upcoming) {
+                        val days = u.date.toEpochDay() - today.toEpochDay()
+                        LedgerCard(Modifier.width(150.dp), onClick = { onPlan(1) }, padding = 14.dp) {
+                            CategoryIcon(u.category, 32.dp)
                             Spacer(Modifier.height(8.dp))
-                            Text(a.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(Format.money(balance, a.currency), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            Text(u.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text((if (u.credit) "+" else "") + Format.money(u.amountMinor), style = MaterialTheme.typography.bodySmall, color = if (u.credit) LedgerTheme.colors.credit else MaterialTheme.colorScheme.onSurface)
+                            Text(
+                                when { days < 0 -> "Overdue"; days == 0L -> "Today"; days == 1L -> "Tomorrow"; else -> "In $days days" },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (days <= 1) LedgerTheme.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
+                }
+            }
+        }
+
+        // ---- Needs a look ----
+        val alerts = buildList {
+            if (data.unparsed.isNotEmpty()) add(AlertItem(R.drawable.ic_warning, true, "${data.unparsed.size} messages could not be read", "Review them so nothing is missed") { onGo(Route.Review) })
+            for (l in overBudgets) add(AlertItem(Palette.category(l.category).icon, true, "${if (l.category == com.abeernch.ledger.data.Budget.OVERALL) "Overall" else l.category} is over budget", "${Format.money(-l.leftMinor)} over " + when (l.period) { "DAILY" -> "today"; "WEEKLY" -> "this week"; else -> "this month" }) { onPlan(0) })
+            if (owedToMe > 0) add(AlertItem(R.drawable.ic_person, false, "People owe you ${Format.money(owedToMe)}", "Open People & debts") { onGo(Route.People) })
+        }
+        if (alerts.isNotEmpty()) {
+            item { SectionHeader("Needs a look") }
+            item {
+                LedgerCard(padding = 4.dp) {
+                    for (a in alerts) AlertRow(a.icon, if (a.warn) LedgerTheme.colors.warning else MaterialTheme.colorScheme.primary, a.title, a.body, a.onClick)
                 }
             }
         }
@@ -175,58 +238,24 @@ fun HomeScreen(
         item { SectionHeader("Recent", "See all") { onTab(1) } }
         item {
             if (recent.isEmpty()) {
-                LedgerCard { EmptyState("Nothing logged yet", "Bank messages will appear here as they arrive.") }
+                LedgerCard {
+                    EmptyState("Nothing logged yet", "Bank messages appear here as they arrive. Tap + to add cash spending.")
+                }
             } else {
                 LedgerCard(padding = 4.dp) {
                     Column(Modifier.padding(horizontal = 12.dp)) {
-                        recent.forEachIndexed { i, t -> TxnRow(t, data, { onOpenTxn(t) }, showDivider = i < recent.lastIndex) }
+                        recent.forEachIndexed { i, t ->
+                            SwipeTxnRow(t, data, { onOpenTxn(t) }, { deleteWithUndo(ctx, AppScope, snack, it) }, showDivider = i < recent.lastIndex)
+                        }
                     }
                 }
             }
         }
-        item { Spacer(Modifier.height(24.dp)) }
+        item { Spacer(Modifier.height(100.dp)) }
     }
 }
 
 private class AlertItem(val icon: Int, val warn: Boolean, val title: String, val body: String, val onClick: () -> Unit)
-
-@Composable
-private fun HeroCard(
-    hasBudgets: Boolean,
-    spent: Long, earned: Long,
-    left: Long, total: Long, fraction: Float, perDay: Long, daysLeft: Int,
-    onSetBudget: () -> Unit
-) {
-    val c = LedgerTheme.colors
-    LedgerCard(padding = 20.dp) {
-        if (hasBudgets) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (left >= 0) "Left to spend" else "Over budget", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                Pill("$daysLeft days left", c.accentSoft, MaterialTheme.colorScheme.primary)
-            }
-            Spacer(Modifier.height(6.dp))
-            BigMoney(kotlin.math.abs(left), if (left < 0) c.warning else MaterialTheme.colorScheme.onSurface)
-            Spacer(Modifier.height(12.dp))
-            Bar(fraction)
-            Spacer(Modifier.height(8.dp))
-            Row {
-                Text("${Format.number(total - left)} of ${Format.number(total)} used", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                if (perDay > 0) Text("≈ ${Format.number(perDay)} a day", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            Text("Spent this month", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
-            BigMoney(spent, MaterialTheme.colorScheme.onSurface)
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onSetBudget) { Text("Set a monthly budget") }
-        }
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MiniStat("Money in", Format.money(earned), c.credit, Modifier.weight(1f))
-            MiniStat("Money out", Format.money(spent), MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
-        }
-    }
-}
 
 /** "PKR" small, number large. */
 @Composable
@@ -262,19 +291,26 @@ private fun AlertRow(icon: Int, color: Color, title: String, body: String, onCli
     }
 }
 
+/** A slim reminder when setup was skipped or access was later removed. */
 @Composable
-private fun SetupCard(s: Setup) {
-    LedgerCard(Modifier.padding(top = 8.dp)) {
-        Text("Finish setup", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "Ledger reads bank texts and bank app notifications. If Android blocks a setting, open App info for Ledger, tap ⋮, choose Allow restricted settings, then try again.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 8.dp)
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (s.needsSms) Button(onClick = s.onSms, modifier = Modifier.fillMaxWidth()) { Text("Allow SMS access") }
-            if (s.needsListener) Button(onClick = s.onListener, modifier = Modifier.fillMaxWidth()) { Text("Allow notification access") }
-            if (s.needsNotifications) OutlinedButton(onClick = s.onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow budget alerts") }
+private fun SetupBanner(s: Setup) {
+    val missing = listOfNotNull(
+        if (s.needsSms) "bank texts" else null,
+        if (s.needsListener) "bank app notifications" else null,
+        if (s.needsNotifications) "alerts" else null
+    )
+    Surface(
+        onClick = if (s.needsSms) s.onSms else if (s.needsListener) s.onListener else s.onNotifications,
+        shape = RoundedCornerShape(16.dp), color = LedgerTheme.colors.warning.copy(alpha = 0.12f),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            TintedIcon(R.drawable.ic_warning, LedgerTheme.colors.warning, 32.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Allow ${missing.joinToString(" and ")}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text("Tap to turn on, so nothing is missed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

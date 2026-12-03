@@ -223,7 +223,7 @@ private fun kindName(k: String) = when (k) {
 @Composable
 private fun AccountDialog(existing: Account?, data: AppData, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var kind by remember { mutableStateOf(existing?.kind ?: "CASH") }
     var currency by remember { mutableStateOf(existing?.currency ?: "PKR") }

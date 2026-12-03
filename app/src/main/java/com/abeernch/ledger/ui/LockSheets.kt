@@ -84,7 +84,7 @@ object LockActions {
 @Composable
 fun LockEditSheet(data: AppData, accountId: Long, existing: SavingsLock?, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
     val guard = LocalGuard.current
     val account = data.account(accountId)
     val available = account?.let { Locks.available(it, data.txns, data.locks) } ?: 0L
@@ -212,7 +212,7 @@ fun LockEditSheet(data: AppData, accountId: Long, existing: SavingsLock?, onDism
 @Composable
 fun LockDetailSheet(data: AppData, lockId: Long, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
     val guard = LocalGuard.current
     val l = data.locks.firstOrNull { it.id == lockId }
     var dialog by remember { mutableStateOf<String?>(null) }

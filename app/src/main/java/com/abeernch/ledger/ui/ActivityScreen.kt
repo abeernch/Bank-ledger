@@ -39,9 +39,22 @@ import java.time.YearMonth
 fun ActivityScreen(
     data: AppData,
     onOpenTxn: (Txn) -> Unit,
-    onAdd: () -> Unit,
+    showInsights: Boolean,
+    onShowInsights: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (showInsights) {
+        Column(modifier.fillMaxSize()) {
+            Column(Modifier.padding(horizontal = Gutter)) {
+                TabTitle("Activity")
+                Segmented(listOf("Transactions", "Insights"), 1, Modifier.fillMaxWidth().padding(bottom = 8.dp)) { onShowInsights(it == 1) }
+            }
+            InsightsScreen(data, Modifier.weight(1f), showTitle = false)
+        }
+        return
+    }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val snack = LocalSnack.current
     var month by remember { mutableStateOf(YearMonth.now()) }
     var direction by rememberSaveable { mutableStateOf<String?>(null) }   // null = all
     var accountId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -71,6 +84,7 @@ fun ActivityScreen(
     Box(modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = Gutter)) {
             item { TabTitle("Activity") { MonthSwitcher(month) { month = it } } }
+            item { Segmented(listOf("Transactions", "Insights"), 0, Modifier.fillMaxWidth().padding(bottom = 10.dp)) { onShowInsights(it == 1) } }
             item {
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
@@ -88,7 +102,10 @@ fun ActivityScreen(
                     FilterChip(direction == null, { direction = null }, { Text("All") })
                     FilterChip(direction == "DEBIT", { direction = if (direction == "DEBIT") null else "DEBIT" }, { Text("Out") })
                     FilterChip(direction == "CREDIT", { direction = if (direction == "CREDIT") null else "CREDIT" }, { Text("In") })
-                    FilterChip(category != null, { if (category != null) category = null else pickCategory = true }, { Text(category ?: "Category") })
+                    FilterChip(
+                        category != null, { if (category != null) category = null else pickCategory = true }, { Text(category ?: "Category") },
+                        leadingIcon = category?.let { c -> { CategoryIcon(c, 20.dp) } }
+                    )
                     if (data.funds.isNotEmpty()) {
                         FilterChip(fundId != null, { if (fundId != null) fundId = null else pickFund = true }, { Text(data.fund(fundId)?.name ?: "Fund") })
                     }
@@ -125,26 +142,20 @@ fun ActivityScreen(
                 item(key = "d-$day") {
                     LedgerCard(padding = 4.dp) {
                         Column(Modifier.padding(horizontal = 12.dp)) {
-                            list.forEachIndexed { i, t -> TxnRow(t, data, { onOpenTxn(t) }, showDivider = i < list.lastIndex) }
+                            list.forEachIndexed { i, t ->
+                                SwipeTxnRow(t, data, { onOpenTxn(t) }, { deleteWithUndo(ctx, AppScope, snack, it) }, showDivider = i < list.lastIndex)
+                            }
                         }
                     }
                 }
             }
-            item { Spacer(Modifier.height(96.dp)) }
+            item { Spacer(Modifier.height(100.dp)) }
         }
 
-        ExtendedFloatingActionButton(
-            onClick = onAdd,
-            icon = { Icon(painterResource(R.drawable.ic_add), null) },
-            text = { Text("Add") },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(Gutter)
-        )
     }
 
     if (pickCategory) {
-        PickerDialog("Filter by category", data.categories, category, { pickCategory = false }) {
+        CategorySheet("Filter by category", data.categories, category, { pickCategory = false }) {
             category = it; pickCategory = false
         }
     }
