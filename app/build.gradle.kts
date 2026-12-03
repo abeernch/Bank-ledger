@@ -18,6 +18,8 @@ android {
         targetSdk = 35
         versionCode = buildNumber
         versionName = "1.1.$buildNumber"
+        // Real phones are ARM. Leaving out Intel (emulator) code makes the APK less than half the size.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // One fixed key for every build. Android refuses to update an app signed

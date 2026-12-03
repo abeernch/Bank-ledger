@@ -15,6 +15,23 @@ Everything stays on the phone. The app has no internet permission.
 
 Every build installs over the old one and keeps your data, because all builds share the same signing key (`app/ledger.keystore`).
 
+## New in 1.1
+
+| Feature | How |
+|---|---|
+| Quick add | Tap **+ → Type it**: `chai 150, careem 820, +salary 2.5 lakh, groceries 3500 yesterday`. Understands `k`, `lakh`, `from meezan`, `yesterday`. Category is guessed from your rules and everyday words (`logic/QuickParse.kt`). |
+| Voice | **+ → Say it** uses the phone's own voice typing, then the same reader. Ledger itself has no internet. |
+| Receipt scan | **+ → Scan receipt**. The total, shop and date are read on the phone by a bundled text model (`logic/ReceiptText.kt`); the photo is attached. |
+| Number pad entry | **+ → Enter**: big amount, category grid, account chips, date, payee, note, fund. **Transfer** mode moves money between your own accounts. |
+| Budgets by period | Plan → Budgets: one overall monthly budget and/or per-category limits per day, week or month. |
+| Recurring and bills | Plan → Bills. *Auto-record* items (cash rent, maid) are logged on their due date; *Bills* get reminders and are marked paid when the matching bank SMS arrives. Repeating payments Ledger spots are offered with one tap. |
+| CSV import | Settings → Import from another app. Reads Rolly, Wallet, Money Manager, bank statements (Date + Amount, or Debit/Credit columns). Importing twice is safe. |
+| Voice of alerts | Settings: Calm, Coach or Strict Ammi. Optional 9 pm "today you spent" summary. |
+| Custom categories | Settings → Categories: your own icon and colour; hide ones you never use. |
+| UX | First-run setup, centre + button, swipe left to delete with Undo, Today/Week/Month on Home, spending donut, "Coming up" bills strip. |
+
+Not included from Rolly: shared wallets and cloud AI chat. Both need an internet server, and Ledger keeps everything on the phone.
+
 ## What it does
 
 | Tab | Contents |
@@ -55,7 +72,7 @@ category rules, PDF monthly statement, CSV export, backup and restore.
 | Fallback for unknown formats (also foreign currency) | `parse/GenericParser.kt` |
 | What counts as spending and income | `logic/Money.kt` |
 | Budgets, balances, transfers, recurring, insights | `logic/` |
-| Database and migrations (v1 → v2 → v3) | `data/` |
+| Database and migrations (v1 → v2 → v3 → v4) | `data/` |
 | Savings locks | `logic/Locks.kt`, `alerts/SavingsAlerts.kt`, `ui/LockSheets.kt`, `ui/Guard.kt` |
 | Screens | `ui/` (one file per tab) |
 | Theme and colours | `ui/Theme.kt` |
