@@ -92,7 +92,6 @@ private val tabs = listOf(
     Tab("Plan", R.drawable.ic_budget),
     Tab("Accounts", R.drawable.ic_wallet)
 )
-)
 
 class MainActivity : FragmentActivity() {
 
