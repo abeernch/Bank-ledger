@@ -178,9 +178,10 @@ class MainActivity : FragmentActivity() {
         val lockEvents by db.lockEvents().all().collectAsState(initial = emptyList())
         val scheduled by db.scheduled().all().collectAsState(initial = emptyList())
         val categoryStyles by db.categoryStyles().all().collectAsState(initial = emptyList())
-        val data = remember(txns, accounts, funds, budgets, debts, rules, unparsed, locks, lockEvents, scheduled, categoryStyles) {
+        val debtPayments by db.debtPayments().all().collectAsState(initial = emptyList())
+        val data = remember(txns, accounts, funds, budgets, debts, rules, unparsed, locks, lockEvents, scheduled, categoryStyles, debtPayments) {
             Palette.custom = categoryStyles.associate { it.name to Palette.CategoryStyle(Palette.iconFor(it.iconKey), androidx.compose.ui.graphics.Color(it.color)) }
-            AppData(txns, accounts, funds, budgets, debts, rules, unparsed, locks, lockEvents, scheduled, categoryStyles)
+            AppData(txns, accounts, funds, budgets, debts, rules, unparsed, locks, lockEvents, scheduled, categoryStyles, debtPayments)
         }
 
         var tab by rememberSaveable { mutableStateOf(0) }

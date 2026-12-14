@@ -53,9 +53,9 @@ fun AccountsScreen(data: AppData, onGo: (Route) -> Unit, modifier: Modifier = Mo
     val active = data.accounts.filter { !it.archived }
     val archived = data.accounts.filter { it.archived }
     val byCurrency = active.groupBy { it.currency }.mapValues { (_, l) -> l.sumOf { Balances.account(it, data.txns) } }
-    val openDebts = data.debts.filter { it.settledAt == null }
-    val owedToMe = openDebts.filter { it.direction == "LENT" }.sumOf { it.amountMinor }
-    val iOwe = openDebts.filter { it.direction == "BORROWED" }.sumOf { it.amountMinor }
+    val openDebts = data.openDebts
+    val owedToMe = data.owedToMe
+    val iOwe = data.iOwe
 
     LazyColumn(modifier.fillMaxSize().padding(horizontal = Gutter)) {
         item { TabTitle("Accounts") { CircleIconButton(R.drawable.ic_add, "Add account") { adding = true } } }
@@ -110,7 +110,7 @@ fun AccountsScreen(data: AppData, onGo: (Route) -> Unit, modifier: Modifier = Mo
                         Text(Format.money(iOwe), style = MaterialTheme.typography.titleMedium)
                     }
                 }
-                Text("${openDebts.size} open · mark any transfer as a loan from its detail sheet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                Text("${openDebts.size} open · record part payments, or link a repayment from any transaction", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             }
         }
 

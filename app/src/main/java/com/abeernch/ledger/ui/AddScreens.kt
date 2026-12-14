@@ -371,6 +371,14 @@ fun EntrySheet(data: AppData, editing: Txn?, prefill: Prefill? = null, onDismiss
                             Box(Modifier.width(78.dp)) { CategoryCell(c, c == effectiveCategory) { category = c } }
                         }
                     }
+                    if (mode == 1 && effectiveCategory != null && effectiveCategory != Categorizer.INCOME && effectiveCategory != Categorizer.TRANSFERS) {
+                        Text(
+                            "Money back into $effectiveCategory: it lowers $effectiveCategory spending instead of counting as income. Tap All to pick any category.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary
+                        )
+                    } else if (mode == 1) {
+                        Text("Got money back for something? Pick its category (tap All) and it nets off that spending.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     AccountChips(data, accountId, "Account") { accountId = it }
                 }
 

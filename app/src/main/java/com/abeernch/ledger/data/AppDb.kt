@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [Txn::class, Unparsed::class, Rule::class, Alias::class, Account::class, Fund::class, Budget::class, Debt::class, SavingsLock::class, LockEvent::class, Scheduled::class, CategoryStyle::class],
-    version = 4,
+    entities = [Txn::class, Unparsed::class, Rule::class, Alias::class, Account::class, Fund::class, Budget::class, Debt::class, SavingsLock::class, LockEvent::class, Scheduled::class, CategoryStyle::class, DebtPayment::class],
+    version = 5,
     exportSchema = false
 )
 abstract class AppDb : RoomDatabase() {
@@ -25,6 +25,7 @@ abstract class AppDb : RoomDatabase() {
     abstract fun lockEvents(): LockEventDao
     abstract fun scheduled(): ScheduledDao
     abstract fun categoryStyles(): CategoryStyleDao
+    abstract fun debtPayments(): DebtPaymentDao
 
     companion object {
         const val FILE_NAME = "ledger.db"
@@ -33,7 +34,7 @@ abstract class AppDb : RoomDatabase() {
 
         fun get(context: Context): AppDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDb::class.java, FILE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
                 .also { instance = it }
         }
@@ -121,6 +122,26 @@ abstract class AppDb : RoomDatabase() {
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS category_style (name TEXT PRIMARY KEY NOT NULL, " +
                         "iconKey TEXT NOT NULL, color INTEGER NOT NULL, hidden INTEGER NOT NULL)"
+                )
+            }
+        }
+
+        /**
+         * Version 4 -> 5: partial debt payments, and loans kept out of spending.
+         * Transactions already marked as a loan are linked to their debt, and debts already
+         * marked settled get one payment for the full amount, so nothing changes for them.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE txn ADD COLUMN debtId INTEGER")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS debt_payment (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "debtId INTEGER NOT NULL, amountMinor INTEGER NOT NULL, date INTEGER NOT NULL, note TEXT, txnId INTEGER)"
+                )
+                db.execSQL("UPDATE txn SET debtId = (SELECT debt.id FROM debt WHERE debt.txnId = txn.id) WHERE id IN (SELECT txnId FROM debt WHERE txnId IS NOT NULL)")
+                db.execSQL(
+                    "INSERT INTO debt_payment (debtId, amountMinor, date, note, txnId) " +
+                        "SELECT id, amountMinor, settledAt, 'Settled', NULL FROM debt WHERE settledAt IS NOT NULL"
                 )
             }
         }

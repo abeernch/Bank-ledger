@@ -84,6 +84,8 @@ fun TxnDetailSheet(
     val snack = LocalSnack.current
     var dialog by remember { mutableStateOf<String?>(null) }   // which dialog is open
     val children = data.children(t)
+    // A credit can repay money you lent; a debit can repay money you borrowed.
+    val repayable = data.openDebts.filter { it.direction == if (t.direction == "CREDIT") "LENT" else "BORROWED" }
     val parent = t.splitParentId?.let { id -> data.txns.firstOrNull { it.id == id } }
 
     fun io(block: suspend () -> Unit) = scope.launch(Dispatchers.IO) { block() }
@@ -108,6 +110,8 @@ fun TxnDetailSheet(
             Amount(t, big = true)
             if (t.isTransfer) Text("Move between your own accounts. Not counted as spending or income.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (t.isSplit) Text("Split into ${children.size} parts. The parts are counted, not this total.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (com.abeernch.ledger.logic.Money.isRefund(t)) Text("Money back into ${t.category}: it lowers ${t.category} spending and is not income.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (t.debtId != null) Text("Loan money: not counted as spending or income.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (parent != null) Text("Part of a split from ${Format.title(parent.counterparty ?: "a payment")}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             // Actions
@@ -126,8 +130,9 @@ fun TxnDetailSheet(
                 if (parent == null) ActionChip(R.drawable.ic_transfer, if (t.isTransfer) "Not own transfer" else "Own transfer") {
                     io { Actions.setTransfer(ctx, t, !t.isTransfer) }
                 }
-                if (parent == null && data.debts.none { it.txnId == t.id }) {
+                if (parent == null && t.debtId == null) {
                     ActionChip(R.drawable.ic_person, if (t.direction == "DEBIT") "Lent to someone" else "Borrowed") { dialog = "loan" }
+                    if (repayable.isNotEmpty()) ActionChip(R.drawable.ic_check, "Loan repayment") { dialog = "repay" }
                 }
                 ActionChip(R.drawable.ic_edit, "Edit") { onEdit(t) }
             }
@@ -141,8 +146,13 @@ fun TxnDetailSheet(
             t.balanceMinor?.let { InfoRow("Balance after", Format.money(it)) }
             t.feeMinor?.let { InfoRow("Fee", Format.money(it)) }
             t.reference?.let { InfoRow("Reference", it) }
-            data.debts.firstOrNull { it.txnId == t.id }?.let { d ->
-                InfoRow(if (d.direction == "LENT") "Lent to" else "Borrowed from", d.person + if (d.settledAt != null) " · settled" else "")
+            data.debts.firstOrNull { it.id == t.debtId }?.let { d ->
+                val left = data.remaining(d)
+                InfoRow(
+                    if (d.txnId == t.id) (if (d.direction == "LENT") "Lent to" else "Borrowed from") else "Repayment for",
+                    Format.title(d.person) + if (left == 0L) " · settled" else " · ${Format.number(left)} left",
+                    onClick = { dialog = "debt" }
+                )
             }
             InfoRow("Source", when (t.source) {
                 "MANUAL" -> "Added by hand"
@@ -207,12 +217,29 @@ fun TxnDetailSheet(
             dialog = null
             io { Actions.setNote(ctx, t, text) }
         }
+        "repay" -> {
+            val labels = repayable.map { d -> "${Format.title(d.person)} · ${Format.number(data.remaining(d))} left" }
+            PickerDialog(if (t.direction == "CREDIT") "Who paid you back?" else "Whom did you pay back?", labels, null, { dialog = null }) { pick ->
+                dialog = null
+                val d = repayable.getOrNull(labels.indexOf(pick))
+                if (d != null) {
+                    val apply = minOf(t.amountMinor, data.remaining(d))
+                    io { DebtActions.pay(ctx, d.id, apply, t.timestamp, null, txn = t) }
+                    val left = data.remaining(d) - apply
+                    snack.show(if (left == 0L) "${Format.title(d.person)} settled" else "${Format.money(left)} still to go", null, null)
+                }
+            }
+        }
+        "debt" -> t.debtId?.let { id -> DebtSheet(id, data) { dialog = null } }
         "loan" -> TextDialog(
             if (t.direction == "DEBIT") "Who did you lend to?" else "Who did you borrow from?",
             Format.title(t.counterparty ?: ""), "Save", { dialog = null }
         ) { person ->
             dialog = null
-            if (person.isNotBlank()) io { Actions.markAsLoan(ctx, t, person) }
+            if (person.isNotBlank()) {
+                io { Actions.markAsLoan(ctx, t, person) }
+                snack.show("Saved as a loan. Record repayments under People & debts.", null, null)
+            }
         }
     }
 }

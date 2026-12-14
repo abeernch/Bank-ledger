@@ -71,9 +71,9 @@ object BudgetMath {
     fun shortTerm(budgets: List<Budget>, allTxns: List<Txn>, today: LocalDate, zone: ZoneId): List<BudgetLine> =
         budgets.filter { it.period == "DAILY" || it.period == "WEEKLY" }.map { b ->
             val (from, to) = window(b.period, today, zone)
-            val spent = Money.inRange(allTxns, from, to)
-                .filter { Money.isSpend(it) && (b.category == Budget.OVERALL || it.category == b.category) }
-                .sumOf { it.amountMinor }
+            val inWindow = Money.inRange(allTxns, from, to)
+            val spent = if (b.category == Budget.OVERALL) Money.spent(inWindow)
+                else (spendByCategory(inWindow)[b.category] ?: 0L).coerceAtLeast(0)
             BudgetLine(b.category, b.limitMinor, 0L, spent, b.period)
         }.sortedByDescending { it.fraction }
 
@@ -87,8 +87,20 @@ object BudgetMath {
         return start.atStartOfDay(zone).toInstant().toEpochMilli() to end.atStartOfDay(zone).toInstant().toEpochMilli()
     }
 
-    fun spendByCategory(txns: List<Txn>): Map<String, Long> =
-        txns.filter { Money.isSpend(it) }.groupBy { it.category }.mapValues { (_, l) -> l.sumOf { it.amountMinor } }
+    /**
+     * Net spending per category: money out minus refunds into the same category.
+     * Spent 1,000 on Food and got 900 back as Food: Food is 100. Never below zero.
+     */
+    fun spendByCategory(txns: List<Txn>): Map<String, Long> {
+        val out = mutableMapOf<String, Long>()
+        for (t in txns) {
+            when {
+                Money.isSpend(t) -> out[t.category] = (out[t.category] ?: 0L) + t.amountMinor
+                Money.isRefund(t) -> out[t.category] = (out[t.category] ?: 0L) - t.amountMinor
+            }
+        }
+        return out.mapValues { it.value.coerceAtLeast(0) }.filterValues { it > 0 }
+    }
 
     /** Alert thresholds crossed by this budget: 80 and/or 100. */
     fun thresholdsCrossed(line: BudgetLine): List<Int> {

@@ -184,13 +184,114 @@ object Actions {
         AppDb.get(ctx).txns().update(t.copy(receiptPath = null))
     }
 
-    /** Records a transfer as money lent to (or borrowed from) its counterparty. */
-    suspend fun markAsLoan(ctx: Context, t: Txn, person: String) {
-        AppDb.get(ctx).debts().insert(
-            Debt(
-                person = person.trim(),
-                direction = if (t.direction == "DEBIT") "LENT" else "BORROWED",
+    /** Records a transaction as money lent to (or borrowed from) a person. Returns the new debt's id. */
+    suspend fun markAsLoan(ctx: Context, t: Txn, person: String): Long = DebtActions.fromTxn(ctx, t, person)
+}
+
+/**
+ * Debts and their (partial) repayments. Call from Dispatchers.IO.
+ * A debt is settled when its payments add up to its amount; [refresh] keeps settledAt in step.
+ */
+object DebtActions {
+
+    /** New debt typed by hand. With [accountId], the money is also logged in that account. */
+    suspend fun create(ctx: Context, person: String, lent: Boolean, amountMinor: Long, date: Long, note: String?, accountId: Long?): Long {
+        val db = AppDb.get(ctx)
+        val id = db.debts().insert(
+            com.abeernch.ledger.data.Debt(person = person.trim(), direction = if (lent) "LENT" else "BORROWED", amountMinor = amountMinor, date = date, note = note?.trim()?.ifEmpty { null })
+        )
+        if (accountId != null) {
+            val txnId = logMoney(ctx, accountId, amountMinor, credit = !lent, date, person, if (lent) "Lent to ${person.trim()}" else "Borrowed from ${person.trim()}", id)
+            db.debts().byId(id)?.let { db.debts().update(it.copy(txnId = txnId)) }
+        }
+        return id
+    }
+
+    /** An existing transaction becomes a new debt (it moved the money). */
+    suspend fun fromTxn(ctx: Context, t: Txn, person: String): Long {
+        val db = AppDb.get(ctx)
+        val id = db.debts().insert(
+            com.abeernch.ledger.data.Debt(
+                person = person.trim(), direction = if (t.direction == "DEBIT") "LENT" else "BORROWED",
                 amountMinor = t.amountMinor, date = t.timestamp, txnId = t.id
+            )
+        )
+        db.txns().update(t.copy(debtId = id))
+        SpendWidget.refresh(ctx)
+        return id
+    }
+
+    /**
+     * A repayment towards [debtId]. Either an existing transaction [txn] (e.g. the bank SMS of the
+     * repayment), or a typed amount; with [accountId] the typed amount is also logged in that account.
+     */
+    suspend fun pay(ctx: Context, debtId: Long, amountMinor: Long, date: Long, note: String?, txn: Txn? = null, accountId: Long? = null) {
+        val db = AppDb.get(ctx)
+        val debt = db.debts().byId(debtId) ?: return
+        var txnId = txn?.id
+        if (txn != null) db.txns().update(txn.copy(debtId = debtId))
+        else if (accountId != null) {
+            // Repaying a loan you gave = money in; repaying one you took = money out.
+            txnId = logMoney(ctx, accountId, amountMinor, credit = debt.direction == "LENT", date, debt.person,
+                if (debt.direction == "LENT") "Repaid by ${debt.person}" else "Repaid to ${debt.person}", debtId)
+        }
+        db.debtPayments().insert(com.abeernch.ledger.data.DebtPayment(debtId = debtId, amountMinor = amountMinor, date = date, note = note?.trim()?.ifEmpty { null }, txnId = txnId))
+        refresh(ctx, debtId)
+    }
+
+    /** Pays whatever is left in one go. */
+    suspend fun settleRest(ctx: Context, debtId: Long, accountId: Long?) {
+        val db = AppDb.get(ctx)
+        val debt = db.debts().byId(debtId) ?: return
+        val left = com.abeernch.ledger.logic.DebtMath.remaining(debt, db.debtPayments().forDebt(debtId))
+        if (left > 0) pay(ctx, debtId, left, System.currentTimeMillis(), "Settled", accountId = accountId)
+    }
+
+    /** Removes a payment. A transaction it created is removed too; one it only linked is unlinked. */
+    suspend fun deletePayment(ctx: Context, p: com.abeernch.ledger.data.DebtPayment) {
+        val db = AppDb.get(ctx)
+        db.debtPayments().delete(p)
+        p.txnId?.let { id ->
+            db.txns().byId(id)?.let { t ->
+                if (t.senderKey == "debt") db.txns().delete(t) else db.txns().update(t.copy(debtId = null))
+            }
+        }
+        refresh(ctx, p.debtId)
+    }
+
+    /** Deletes a debt and its payments. Bank transactions stay, unlinked; ones it created are removed. */
+    suspend fun delete(ctx: Context, d: com.abeernch.ledger.data.Debt) {
+        val db = AppDb.get(ctx)
+        for (p in db.debtPayments().forDebt(d.id)) deletePayment(ctx, p)
+        d.txnId?.let { id -> db.txns().byId(id)?.let { t -> if (t.senderKey == "debt") db.txns().delete(t) } }
+        db.txns().clearDebt(d.id)
+        db.debts().delete(d)
+        SpendWidget.refresh(ctx)
+    }
+
+    /** Sets or clears settledAt from the payments. */
+    suspend fun refresh(ctx: Context, debtId: Long) {
+        val db = AppDb.get(ctx)
+        val d = db.debts().byId(debtId) ?: return
+        val pays = db.debtPayments().forDebt(debtId)
+        val settled = com.abeernch.ledger.logic.DebtMath.isSettled(d, pays)
+        val at = if (settled) (d.settledAt ?: pays.maxOfOrNull { it.date } ?: System.currentTimeMillis()) else null
+        if (at != d.settledAt) db.debts().update(d.copy(settledAt = at))
+        SpendWidget.refresh(ctx)
+    }
+
+    /** Logs money that moved for a debt, so the account balance stays right. Not spending or income. */
+    private suspend fun logMoney(ctx: Context, accountId: Long, amountMinor: Long, credit: Boolean, date: Long, person: String, note: String, debtId: Long): Long {
+        val db = AppDb.get(ctx)
+        val acc = db.accounts().byId(accountId)
+        return db.txns().insert(
+            Txn(
+                timestamp = date, receivedAt = System.currentTimeMillis(), bank = acc?.name ?: "Cash",
+                direction = if (credit) "CREDIT" else "DEBIT", channel = "TRANSFER", amountMinor = amountMinor,
+                counterparty = person.trim(), location = null, accountTail = null, balanceMinor = null, feeMinor = null,
+                reference = null, category = Categorizer.TRANSFERS, source = Ingest.SOURCE_MANUAL, senderKey = "debt",
+                isGeneric = false, rawText = "", hash = "debt-" + UUID.randomUUID(), accountId = accountId,
+                note = note, currency = acc?.currency ?: "PKR", debtId = debtId
             )
         )
     }

@@ -38,7 +38,7 @@ class LogicTest {
     fun moneyRulesSkipTransfersSplitsAndForeign() {
         val list = listOf(
             txn(1000), txn(500, transfer = true), txn(700, split = true), txn(300, currency = "USD"),
-            txn(2000, dir = "CREDIT"), txn(900, dir = "CREDIT", transfer = true)
+            txn(2000, dir = "CREDIT", category = "Income"), txn(900, dir = "CREDIT", transfer = true)
         )
         assertEquals(1000L, Money.spent(list))
         assertEquals(2000L, Money.earned(list))

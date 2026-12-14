@@ -40,7 +40,9 @@ data class Txn(
     val isSplit: Boolean = false,
     val splitParentId: Long? = null,
     val currency: String = "PKR",
-    val receiptPath: String? = null
+    val receiptPath: String? = null,
+    // ---- added in database version 5 ----
+    val debtId: Long? = null       // money lent, borrowed or repaid: not spending, not income
 )
 
 /** A message that mentions money but could not be read. */
@@ -117,7 +119,10 @@ data class Budget(
     }
 }
 
-/** Money lent to or borrowed from a person. */
+/**
+ * Money lent to or borrowed from a person.
+ * What is still owed = amountMinor - all its payments. [settledAt] is set when that reaches zero.
+ */
 @Entity(tableName = "debt")
 data class Debt(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -207,4 +212,17 @@ data class CategoryStyle(
     val iconKey: String,
     val color: Long,
     val hidden: Boolean = false
+)
+
+// ---- added in database version 5 ----
+
+/** One repayment towards a debt. Several make a partial settlement. */
+@Entity(tableName = "debt_payment")
+data class DebtPayment(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val debtId: Long,
+    val amountMinor: Long,
+    val date: Long,
+    val note: String? = null,
+    val txnId: Long? = null        // the bank or cash transaction it came from, if any
 )

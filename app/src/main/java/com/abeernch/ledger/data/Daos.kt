@@ -60,6 +60,9 @@ interface TxnDao {
     @Query("SELECT DISTINCT senderKey FROM txn WHERE accountId = :accountId")
     suspend fun senderKeysFor(accountId: Long): List<String>
 
+    @Query("UPDATE txn SET debtId = NULL WHERE debtId = :debtId")
+    suspend fun clearDebt(debtId: Long)
+
     @Query("UPDATE txn SET accountId = :toId WHERE accountId = :fromId")
     suspend fun moveAccount(fromId: Long, toId: Long)
 }
@@ -171,6 +174,9 @@ interface BudgetDao {
 
 @Dao
 interface DebtDao {
+    @Query("SELECT * FROM debt WHERE id = :id")
+    suspend fun byId(id: Long): Debt?
+
     @Query("SELECT * FROM debt ORDER BY settledAt IS NOT NULL, date DESC")
     fun all(): Flow<List<Debt>>
 
@@ -248,4 +254,22 @@ interface CategoryStyleDao {
 
     @Query("DELETE FROM category_style WHERE name = :name")
     suspend fun delete(name: String)
+}
+
+@Dao
+interface DebtPaymentDao {
+    @Query("SELECT * FROM debt_payment ORDER BY date DESC")
+    fun all(): Flow<List<DebtPayment>>
+
+    @Query("SELECT * FROM debt_payment WHERE debtId = :debtId")
+    suspend fun forDebt(debtId: Long): List<DebtPayment>
+
+    @Insert
+    suspend fun insert(p: DebtPayment): Long
+
+    @Delete
+    suspend fun delete(p: DebtPayment)
+
+    @Query("DELETE FROM debt_payment WHERE debtId = :debtId")
+    suspend fun deleteForDebt(debtId: Long)
 }

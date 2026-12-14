@@ -94,7 +94,7 @@ fun HomeScreen(
         (sched + spotted).filter { !it.date.isAfter(horizon) }.sortedBy { it.date }
     }
     val overBudgets = summary.lines.filter { it.isOver } + BudgetMath.shortTerm(data.budgets, data.txns, today, Format.zone).filter { it.isOver }
-    val owedToMe = data.debts.filter { it.settledAt == null && it.direction == "LENT" }.sumOf { it.amountMinor }
+    val owedToMe = data.owedToMe
     val recent = Money.visible(data.txns).take(5)
     val firstName = myName.split(" ").firstOrNull { it.isNotBlank() }
 

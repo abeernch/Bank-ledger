@@ -5,6 +5,7 @@ import com.abeernch.ledger.data.Account
 import com.abeernch.ledger.data.Budget
 import com.abeernch.ledger.data.CategoryStyle
 import com.abeernch.ledger.data.Debt
+import com.abeernch.ledger.data.DebtPayment
 import com.abeernch.ledger.data.Fund
 import com.abeernch.ledger.data.LockEvent
 import com.abeernch.ledger.data.Rule
@@ -25,8 +26,15 @@ data class AppData(
     val locks: List<SavingsLock> = emptyList(),
     val lockEvents: List<LockEvent> = emptyList(),      // newest first
     val scheduled: List<Scheduled> = emptyList(),
-    val categoryStyles: List<CategoryStyle> = emptyList()
+    val categoryStyles: List<CategoryStyle> = emptyList(),
+    val debtPayments: List<DebtPayment> = emptyList()   // newest first
 ) {
+    fun remaining(d: Debt): Long = com.abeernch.ledger.logic.DebtMath.remaining(d, debtPayments)
+    fun paymentsFor(d: Debt): List<DebtPayment> = debtPayments.filter { it.debtId == d.id }
+    val openDebts: List<Debt> get() = debts.filter { remaining(it) > 0 }
+    val owedToMe: Long get() = openDebts.filter { it.direction == "LENT" }.sumOf { remaining(it) }
+    val iOwe: Long get() = openDebts.filter { it.direction == "BORROWED" }.sumOf { remaining(it) }
+
     private val accountById = accounts.associateBy { it.id }
     private val fundById = funds.associateBy { it.id }
     private val hidden = categoryStyles.filter { it.hidden }.map { it.name }.toSet()
