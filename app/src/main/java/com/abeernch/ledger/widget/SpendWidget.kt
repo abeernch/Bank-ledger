@@ -9,20 +9,17 @@ import android.content.Intent
 import android.widget.RemoteViews
 import com.abeernch.ledger.R
 import com.abeernch.ledger.data.AppDb
-import com.abeernch.ledger.logic.BudgetMath
 import com.abeernch.ledger.logic.Money
 import com.abeernch.ledger.ui.Format
 import com.abeernch.ledger.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 import java.time.YearMonth
 
 /**
  * Home-screen widget.
- * With budgets set: shows what is left to spend this month.
- * Without: shows what was spent.
+ * Shows what is left this month: money in minus money out.
  */
 class SpendWidget : AppWidgetProvider() {
 
@@ -51,23 +48,15 @@ class SpendWidget : AppWidgetProvider() {
             val db = AppDb.get(context)
             val month = YearMonth.now()
             val txns = db.txns().between(Format.monthStart(month), Format.monthEnd(month))
-            val prev = month.minusMonths(1)
-            val prevTxns = db.txns().between(Format.monthStart(prev), Format.monthEnd(prev))
-            val budgets = db.budgets().allNow()
             val spent = Money.spent(txns)
             val earned = Money.earned(txns)
 
             val label: String
             val main: String
-            if (budgets.any { it.period == "MONTHLY" }) {
-                val daysLeft = month.lengthOfMonth() - LocalDate.now().dayOfMonth + 1
-                val s = BudgetMath.summarize(budgets, txns, prevTxns, daysLeft)
-                label = if (s.leftMinor >= 0) "Left to spend" else "Over budget"
-                main = Format.money(kotlin.math.abs(s.leftMinor))
-            } else {
-                label = "Spent"
-                main = Format.money(spent)
-            }
+            // Same as Home: money in minus money out this month.
+            val left = Money.leftToSpend(txns)
+            label = if (left >= 0) "Left to spend" else "Spent more than came in"
+            main = Format.money(kotlin.math.abs(left))
 
             val open = PendingIntent.getActivity(
                 context, 0, Intent(context, MainActivity::class.java),

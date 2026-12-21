@@ -56,6 +56,16 @@ class NettingTest {
     }
 
     @Test
+    fun leftToSpendIsMoneyInMinusMoneyOut() {
+        val list = listOf(txn(500000, "Income", "CREDIT"), txn(100000, "Food & Dining"), txn(30000, "Food & Dining", "CREDIT"), txn(20000, "Fuel"))
+        // In 5,000; out 1,000 - 300 refund + 200 = 900; left 4,100.
+        assertEquals(410000L, Money.leftToSpend(list))
+        assertEquals(Money.earned(list) - Money.spent(list), Money.leftToSpend(list))
+        // More out than in goes negative.
+        assertEquals(-100000L, Money.leftToSpend(listOf(txn(100000, "Fuel"))))
+    }
+
+    @Test
     fun loansAreNotSpendingOrIncome() {
         val list = listOf(txn(400000, "Transfers", debt = 1), txn(150000, "Income", "CREDIT", debt = 1), txn(20000, "Food & Dining"))
         assertEquals(20000L, Money.spent(list))

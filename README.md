@@ -36,7 +36,7 @@ Not included from Rolly: shared wallets and cloud AI chat. Both need an internet
 
 | Tab | Contents |
 |---|---|
-| Home | Left to spend this month, safe amount per day, money in/out, things that need a look (unread messages, overspent budgets, bills due soon, money owed to you), accounts, recent activity |
+| Home | Left to spend (money in minus money out for the chosen period), safe amount per day, a separate budget bar, money in/out, things that need a look (unread messages, overspent budgets, bills due soon, money owed to you), accounts, recent activity |
 | Activity | Every transaction by day. Search across all months, filter by in/out, category, fund, account. Add cash or missed payments by hand |
 | Budgets | Monthly limit per category with optional rollover. **Funds** track spending for a purpose (a wedding). **Goals** track savings towards a target |
 | Accounts | Balance per bank, wallet, cash or savings account. Set the current balance once and it stays up to date. Merge duplicates. People & debts |

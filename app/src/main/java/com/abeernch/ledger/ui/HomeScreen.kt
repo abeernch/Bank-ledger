@@ -112,29 +112,40 @@ fun HomeScreen(
         item {
             LedgerCard(padding = 20.dp) {
                 val c = LedgerTheme.colors
+                // Left to spend = money in minus money out for the chosen period.
+                val left = Money.leftToSpend(periodTxns)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (left >= 0) "Left to spend" else "Spent more than came in",
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f)
+                    )
+                    if (period == 2) Pill("${Format.daysLeft(month)} days left", c.accentSoft, MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.height(6.dp))
+                AnimatedMoney(kotlin.math.abs(left), if (left < 0) c.warning else MaterialTheme.colorScheme.onSurface)
+                val perDay = if (period == 2 && left > 0 && Format.daysLeft(month) > 0) left / Format.daysLeft(month) else 0L
+                if (perDay > 0) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("≈ ${Format.number(perDay)} a day for the rest of the month", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                }
+                // The budget is its own bar, measured against money out.
                 if (period == 2 && summary.hasAny) {
-                    val left = summary.leftMinor
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (left >= 0) "Left to spend" else "Over budget", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        Pill("${Format.daysLeft(month)} days left", c.accentSoft, MaterialTheme.colorScheme.primary)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    AnimatedMoney(kotlin.math.abs(left), if (left < 0) c.warning else MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.height(12.dp))
-                    Bar(summary.fraction)
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(14.dp))
                     Row {
-                        Text("${Format.number(summary.spentMinor)} of ${Format.number(summary.totalMinor)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        if (summary.perDayMinor > 0) Text("≈ ${Format.number(summary.perDayMinor)} a day", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                        Text("Budget", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        val bl = summary.leftMinor
+                        Text(
+                            if (bl >= 0) "${Format.number(summary.spentMinor)} of ${Format.number(summary.totalMinor)} · ${Format.number(bl)} left"
+                            else "${Format.number(-bl)} over ${Format.number(summary.totalMinor)}",
+                            style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
+                            color = if (bl < 0) c.warning else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                } else {
-                    Text(listOf("Spent today", "Spent this week", "Spent this month")[period], style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
-                    AnimatedMoney(spent, MaterialTheme.colorScheme.onSurface)
-                    if (period == 2 && !summary.hasAny) {
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(onClick = onAddBudget) { Text("Set a monthly budget") }
-                    }
+                    Bar(summary.fraction)
+                } else if (period == 2) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = onAddBudget) { Text("Set a monthly budget") }
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -62,6 +62,9 @@ object Money {
     fun earned(txns: List<Txn>): Long =
         txns.filter { it.direction == "CREDIT" && counts(it) }.sumOf { it.amountMinor } - refunded(txns)
 
+    /** What is left of the period's money: money in minus money out. Negative when more went out. */
+    fun leftToSpend(txns: List<Txn>): Long = earned(txns) - spent(txns)
+
     fun inRange(txns: List<Txn>, from: Long, to: Long): List<Txn> = txns.filter { it.timestamp in from until to }
 
     /**
