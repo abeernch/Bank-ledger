@@ -38,6 +38,24 @@ class NettingTest {
     }
 
     @Test
+    fun refundOnlyNetsItsOwnCategory() {
+        // The 1.1.9 bug: a big credit under Stocks (no Stocks spending) wiped out all spending.
+        val list = listOf(
+            txn(100000, "Fuel"), txn(65600, "Kiki"), txn(1000000, "Stocks"),
+            txn(3000000, "Stocks", "CREDIT"),           // sold more stock than bought
+            txn(20000, "Other", "CREDIT"),              // credit with no Other spending
+            txn(500000, "Income", "CREDIT")
+        )
+        assertEquals(165600L, Money.spent(list))        // Fuel + Kiki; Stocks nets to 0
+        assertEquals(mapOf("Fuel" to 100000L, "Kiki" to 65600L), BudgetMath.spendByCategory(list))
+        assertEquals(1000000L, Money.refunded(list))    // only the part that cancelled Stocks spending
+        assertEquals(2520000L, Money.earned(list))      // 5,000 + 200 + 20,000 left over from Stocks
+        // Breakdown percentages add up to 100, never billions.
+        val pct = BudgetMath.spendByCategory(list).values.sumOf { it * 100 / Money.spent(list) }
+        assertTrue(pct in 99..100)
+    }
+
+    @Test
     fun loansAreNotSpendingOrIncome() {
         val list = listOf(txn(400000, "Transfers", debt = 1), txn(150000, "Income", "CREDIT", debt = 1), txn(20000, "Food & Dining"))
         assertEquals(20000L, Money.spent(list))

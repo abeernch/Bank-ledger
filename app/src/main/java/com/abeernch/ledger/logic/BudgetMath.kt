@@ -91,16 +91,7 @@ object BudgetMath {
      * Net spending per category: money out minus refunds into the same category.
      * Spent 1,000 on Food and got 900 back as Food: Food is 100. Never below zero.
      */
-    fun spendByCategory(txns: List<Txn>): Map<String, Long> {
-        val out = mutableMapOf<String, Long>()
-        for (t in txns) {
-            when {
-                Money.isSpend(t) -> out[t.category] = (out[t.category] ?: 0L) + t.amountMinor
-                Money.isRefund(t) -> out[t.category] = (out[t.category] ?: 0L) - t.amountMinor
-            }
-        }
-        return out.mapValues { it.value.coerceAtLeast(0) }.filterValues { it > 0 }
-    }
+    fun spendByCategory(txns: List<Txn>): Map<String, Long> = Money.netByCategory(txns)
 
     /** Alert thresholds crossed by this budget: 80 and/or 100. */
     fun thresholdsCrossed(line: BudgetLine): List<Int> {

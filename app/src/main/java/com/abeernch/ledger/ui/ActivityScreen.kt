@@ -77,10 +77,9 @@ fun ActivityScreen(
             (!searching || listOfNotNull(t.counterparty, t.category, t.location, t.note, data.accountName(t), Format.number(t.amountMinor))
                 .any { it.contains(query.trim(), ignoreCase = true) })
     }
-    val out = (shown.filter { Money.isSpend(it) }.sumOf { it.amountMinor } +
-        shown.filter { it.isSplit }.flatMap { data.children(it) }.filter { Money.isSpend(it) }.sumOf { it.amountMinor } -
-        shown.filter { Money.isRefund(it) }.sumOf { it.amountMinor }).coerceAtLeast(0)
-    val inn = shown.filter { Money.isIncome(it) }.sumOf { it.amountMinor }
+    val pool = shown + shown.filter { it.isSplit }.flatMap { data.children(it) }
+    val out = Money.spent(pool)
+    val inn = Money.earned(pool)
 
     Box(modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = Gutter)) {

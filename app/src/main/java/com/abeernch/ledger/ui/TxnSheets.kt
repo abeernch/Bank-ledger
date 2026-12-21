@@ -110,7 +110,7 @@ fun TxnDetailSheet(
             Amount(t, big = true)
             if (t.isTransfer) Text("Move between your own accounts. Not counted as spending or income.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (t.isSplit) Text("Split into ${children.size} parts. The parts are counted, not this total.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (com.abeernch.ledger.logic.Money.isRefund(t)) Text("Money back into ${t.category}: it lowers ${t.category} spending and is not income.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (com.abeernch.ledger.logic.Money.isRefund(t)) Text("Money back into ${t.category}: it lowers ${t.category} spending (never below zero). Anything beyond that counts as income.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (t.debtId != null) Text("Loan money: not counted as spending or income.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (parent != null) Text("Part of a split from ${Format.title(parent.counterparty ?: "a payment")}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
